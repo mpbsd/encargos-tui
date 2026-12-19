@@ -1,0 +1,228 @@
+import shutil
+from pathlib import Path
+
+import pytest
+
+from encargos import config, db, editing, pdfimport, schedule
+from encargos.normalize import Vocabulary, clean, key, split_entry
+from encargos.prefs import Prefs
+from encargos.rank import contiguous, rank
+
+ROOT = Path(__file__).resolve().parents[1]
+DATA = Path(__file__).resolve().parent / "data"
+PDFS = sorted((DATA / "pdf").glob("*.pdf"))
+needs_pdfs = pytest.mark.skipif(len(PDFS) < 4, reason="sample PDFs not present in tests/data/pdf")
+
+
+@pytest.fixture(autouse=True)
+def _clean_env(monkeypatch, tmp_path):
+    for v in config.ENV_VARS:
+        monkeypatch.delenv(v, raising=False)
+    monkeypatch.setenv("ENCARGOS_EXPORT", str(tmp_path / "exports"))
+
+
+def test_clean_and_key():
+    assert clean("Cálculo 1 A – Engenharia Elétrica -") == "CALCULO 1 A - ENGENHARIA ELETRICA -"
+    assert key("CálculoNumérico") == key("Calculo numerico") == "CALCULONUMERICO"
+
+
+def test_split_entry_keeps_note():
+    assert split_entry(clean("Cálculo 2A - Engenharia Química - conj. com Quimica Bach")) == (
+        "CALCULO 2A", "ENGENHARIA QUIMICA", "CONJ. COM QUIMICA BACH")
+
+
+def test_vocabulary_learns_spacing():
+    v = Vocabulary()
+    v.add("CURSO", "ENGENHARIA DE PRODUCAO")
+    assert v.resolve("CURSO", "EngenhariadeProdução") == ("ENGENHARIA DE PRODUCAO", True)
+    assert v.resolve("CURSO", "Zootecnia") == ("ZOOTECNIA", False)
+
+
+def test_schedule():
+    s = schedule.parse("246M23")
+    assert s.hours == 6 and s.shift == "M" and s.days == frozenset("246")
+    assert schedule.parse("6M123").hours == 3
+    assert schedule.parse("EAD") is None
+    assert schedule.clash("246M23", "24M34")
+    assert not schedule.clash("246M23", "35M23")
+    assert not schedule.clash("24M23", "24T23")
+
+
+@pytest.fixture(scope="module")
+def data(tmp_path_factory):
+    if len(PDFS) < 4:
+        pytest.skip("sample PDFs not present in tests/data/pdf")
+    home = tmp_path_factory.mktemp("data")
+    (home / "prefs").mkdir()
+    shutil.copy(DATA / "prefs" / "202602.toml", home / "prefs" / "202602.toml")
+    p = config.paths(home)
+    con = db.connect(p)
+    for pdf in PDFS:
+        pdfimport.import_pdf(con, p, pdf)
+    return p, con
+
+
+def test_import_all_terms(data):
+    p, con = data
+    assert db.terms(con) == ["202501", "202502", "202601", "202602"]
+    offs = db.offerings(con, "202602")
+    assert len(offs) == 109
+    flagged = [o.pos for o in offs if o.issues]
+    assert flagged == ["1.20.2", "1.39.2", "2.25.2"]  # blank names in the PDF
+
+
+def test_glued_names_resolved(data):
+    _, con = data
+    names = {(o.discipline, o.course) for o in db.offerings(con, "202501")}
+    assert ("CALCULO NUMERICO", "ENGENHARIA CIVIL") in names
+    assert ("PROBABILIDADE E ESTATISTICA A", "ENGENHARIA DE MATERIAIS") in names
+
+
+def test_rank_top_is_highest(data):
+    p, con = data
+    pr = Prefs.load(p.prefs("202602"))
+    r = rank(db.offerings(con, "202602"), pr, 12)
+    scores = [c.score for c in r.combos]
+    assert scores == sorted(scores, reverse=True)
+    for c in r.combos[:50]:
+        assert c.hours == 12
+        cl = c.classes
+        assert not any(schedule.clash(a.schedule, b.schedule)
+                       for i, a in enumerate(cl) for b in cl[i + 1:])
+
+
+def test_contiguous():
+    class O:
+        def __init__(self, code): self.slot = schedule.parse(code)
+    assert contiguous([O("24M23"), O("24M45")])
+    assert not contiguous([O("24M12"), O("24M45")])
+    assert not contiguous([O("24M23"), O("35M45")])
+
+
+def test_edit_roundtrip(data):
+    p, con = data
+    text = editing.dump(db.offerings(con, "202602"), "202602")
+    text = text.replace("1.20.2 | y   | CAMPUS COLEMAR   |", "1.20.2 | y   | CAMPUS COLEMAR   | Álgebra Linear")
+    rows = editing.parse(text)
+    rows["1.20.2"]["course"] = "engenharia civil"
+    changes = editing.changes_from(rows, db.derived(con, p, "202602"))
+    assert changes["1.20.2"]["discipline"] == "ALGEBRA LINEAR"
+    assert changes["1.4.1"] == {f: None for f in db.FIELDS} | {"use": None}
+    db.save_overrides(con, "202602", changes)
+    db.rebuild(con, p, "202602")
+    o = next(o for o in db.offerings(con, "202602") if o.pos == "1.20.2")
+    assert (o.discipline, o.course, o.issues) == ("ALGEBRA LINEAR", "ENGENHARIA CIVIL", ["edited"])
+
+
+def test_edited_values_are_rechecked(data):
+    p, con = data
+    db.save_overrides(con, "202602", {"2.25.2": {
+        "discipline": "CALCULO 9Z", "course": "ENGENHARIA CIVIL", "schedule": "24X34",
+        "campus": None, "note": None, "use": None}})
+    db.rebuild(con, p, "202602")
+    o = next(o for o in db.offerings(con, "202602") if o.pos == "2.25.2")
+    assert "unrecognized discipline (edited)" in o.issues
+    assert "non-standard schedule '24X34'" in o.issues
+    assert not any("course" in i for i in o.issues)
+
+
+@needs_pdfs
+def test_accept_by_deleting_flag_line(tmp_path):
+    home = tmp_path / "d"
+    (home / "prefs").mkdir(parents=True)
+    p = config.paths(home)
+    con = db.connect(p)
+    pdfimport.import_pdf(con, p, DATA / "pdf" / "202502.pdf")
+    o = next(o for o in db.offerings(con, "202502") if o.pos == "2.24.1")
+    assert o.discipline == "EDP"
+    # pretend EDP is unknown: remove it from fixes
+    fx = p.fixes.read_text().replace('"EDP"            = []\n', "")
+    p.fixes.write_text(fx)
+    db.rebuild(con, p)
+    o = next(o for o in db.offerings(con, "202502") if o.pos == "2.24.1")
+    assert "unrecognized discipline" in o.issues and o.acceptable
+
+    text = editing.dump(db.offerings(con, "202502"), "202502", issues_only=True)
+    lines = text.splitlines()
+    i = next(k for k, l in enumerate(lines) if l.startswith("2.24.1"))
+    assert lines[i - 1].startswith("# !")
+    del lines[i - 1]
+    edited = "\n".join(lines) + "\n"
+    import encargos.editing as ed
+    ed.run_editor = lambda path: (path.write_text(edited), 0)[1]
+    ed.edit_offerings(con, p, "202502", issues_only=True)
+    o = next(o for o in db.offerings(con, "202502") if o.pos == "2.24.1")
+    assert not o.flagged and o.accepted
+    assert '"EDP" = []  # accepted' in p.fixes.read_text()
+    # missing-name rows can't be accepted
+    miss = next(o for o in db.offerings(con, "202502") if o.pos == "1.4.2")
+    assert miss.flagged and not miss.acceptable
+
+
+@needs_pdfs
+def test_deleting_rows_removes_classes(tmp_path):
+    home = tmp_path / "d"
+    (home / "prefs").mkdir(parents=True)
+    p = config.paths(home)
+    con = db.connect(p)
+    pdfimport.import_pdf(con, p, DATA / "pdf" / "202602.pdf")
+    text = editing.dump(db.offerings(con, "202602"), "202602", issues_only=True)
+    n_flagged = len(editing.parse(text))
+    kept = [l for l in text.splitlines() if l.startswith("#")]  # delete all 3 rows
+    import encargos.editing as ed
+    ed.run_editor = lambda path: (path.write_text("\n".join(kept) + "\n"), 0)[1]
+    ed.edit_offerings(con, p, "202602", issues_only=True)
+    offs = {o.pos: o for o in db.offerings(con, "202602")}
+    for pos in ("1.20.2", "1.39.2", "2.25.2"):
+        assert not offs[pos].use and not offs[pos].flagged
+    assert not any(o.flagged for o in offs.values())
+    # :cq leaves everything alone
+    ed.run_editor = lambda path: (path.write_text(""), 1)[1]
+    assert ed.edit_offerings(con, p, "202602") == 0
+    assert sum(o.use for o in db.offerings(con, "202602")) == 109 - n_flagged
+
+
+def test_choose_and_export(data, tmp_path):
+    import csv
+    from encargos import choices
+    from encargos.rank import distinct as dist
+    p, con = data
+    pr = Prefs.load(p.prefs("202602"))
+    combos = dist(rank(db.offerings(con, "202602"), pr, 12).combos)
+    assert choices.toggle(con, "202602", 12, combos[1])
+    assert choices.toggle(con, "202602", 12, combos[0])
+    assert choices.toggle(con, "202602", 12, combos[2])
+    assert not choices.toggle(con, "202602", 12, combos[2])  # un-choose
+    path, n, skipped = choices.export_csv(con, p, "202602", tmp_path / "c.csv")
+    rows = list(csv.DictReader(path.open()))
+    assert (n, skipped) == (2, 0)
+    assert rows[0]["choice"] == "1" and int(rows[0]["score"]) == combos[0].score
+    assert len(rows) == len(combos[0].classes) + len(combos[1].classes)
+    assert pr.options["CHOICES"] == 8
+    choices.clear(con, "202602")
+
+
+def test_paths_env(monkeypatch, tmp_path):
+    monkeypatch.setenv("ENCARGOS_HOME", str(tmp_path / "h"))
+    monkeypatch.setenv("ENCARGOS_DB", str(tmp_path / "db" / "x.db"))
+    p = config.paths()
+    assert p.db == tmp_path / "db" / "x.db"
+    assert p.prefs_dir == tmp_path / "h" / "prefs"
+    assert p.fixes.read_text() == config.DEFAULT_FIXES.read_text()
+    monkeypatch.delenv("ENCARGOS_HOME")
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "xdg"))
+    assert config.paths().home == tmp_path / "xdg" / "encargos"
+
+
+def test_downloads_dir(monkeypatch, tmp_path):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "cfg"))
+    assert config.downloads_dir() == tmp_path
+    (tmp_path / "Downloads").mkdir()
+    assert config.downloads_dir() == tmp_path / "Downloads"
+    (tmp_path / "downloads").mkdir()
+    assert config.downloads_dir() == tmp_path / "downloads"
+    (tmp_path / "cfg").mkdir()
+    (tmp_path / "dl").mkdir()
+    (tmp_path / "cfg" / "user-dirs.dirs").write_text('XDG_DOWNLOAD_DIR="$HOME/dl"\n')
+    assert config.downloads_dir() == tmp_path / "dl"

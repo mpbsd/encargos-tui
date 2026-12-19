@@ -1,0 +1,42 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "encargos"
+version = "0.4.1"
+description = "Choose which disciplines to teach next term, ranked by your preferences"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Marcelo Bezerra" }]
+requires-python = ">=3.11"
+dependencies = ["pdfplumber>=0.11", "unidecode>=1.3", "textual>=0.80"]
+keywords = ["teaching", "schedule", "university", "textual", "tui"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Intended Audience :: Education",
+    "Natural Language :: English",
+    "Operating System :: POSIX",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Education",
+]
+
+[project.optional-dependencies]
+dev = ["pytest"]
+
+[project.scripts]
+encargos = "encargos.__main__:main"
+
+[tool.setuptools]
+packages = ["encargos"]
+
+[tool.setuptools.package-data]
+encargos = ["fixes_default.toml"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

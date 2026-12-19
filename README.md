@@ -1,19 +1,185 @@
-# Escolhendo Encargos Didáticos
+# encargos
 
-Scripts que me auxiliam na escolha de meus encargos didáticos para o semestre
-vindouro.
+Pick next term's teaching load from the "Disciplinas de Externas" PDF, ranked
+by the weights in your preference file. The highest score is on top.
 
-## Sobre os arquivos CSV
+## Install
 
-Eles funcionam como bancos de dados para as disciplinas nos semestres indicados
-pelo nome do arquivo, e os campos neles contidos têm o seguinte significado:
+    pipx install encargos-tui        # or: pip install encargos
 
-```csv
-CAMPUS, CURSO, DISCIPLINA, HORARIO
-```
+From a checkout: `pip install -e ".[dev]"`.
 
-## Sobre os arquivos TOML
+## Where things live
 
-Eles funcionam como arquivos de configuração em que você especifica suas
-preferências pessoais quanto a: `CAMPUS`, `CURSO`, `DISCIPLINA` e `HORARIO`
-(sem ascento).
+Everything can be moved with an environment variable. `encargos paths` shows
+the current values.
+
+| variable          | what                           | default                                                                        |
+| ----------        | ------                         | ---------                                                                      |
+| `ENCARGOS_HOME`   | data folder                    | `~/.local/share/encargos` (`$XDG_DATA_HOME/encargos`)                          |
+| `ENCARGOS_DB`     | SQLite database                | `$ENCARGOS_HOME/encargos.db`                                                   |
+| `ENCARGOS_PREFS`  | preference files `YYYYSS.toml` | `$ENCARGOS_HOME/prefs`                                                         |
+| `ENCARGOS_PDF`    | offering PDFs `YYYYSS.pdf`     | `$ENCARGOS_HOME/pdf`                                                           |
+| `ENCARGOS_FIXES`  | typo fixes                     | `$ENCARGOS_HOME/fixes.toml`                                                    |
+| `ENCARGOS_EXPORT` | where CSV exports go           | your downloads folder: the XDG setting, else `~/downloads`, else `~/Downloads` |
+| `ENCARGOS_EDITOR` | editor command                 | `vim`                                                                          |
+
+`--data DIR` on the command line takes the place of `ENCARGOS_HOME`.
+`fixes.toml` is created from the app's built-in list the first time.
+`encargos import some/where/202701.pdf` reads a PDF from anywhere and keeps a
+copy in the PDF folder.
+
+## Use
+
+    encargos                # opens the interface (python -m encargos also works)
+
+The footer only shows the everyday keys. Press `?` to see all of them and `?`
+again to hide the list (or `ctrl+p` and pick **Keys**).
+
+| key                 | does                                                                                                              |
+| -----               | ------                                                                                                            |
+| `j` / `k`           | down / up                                                                                                         |
+| `g` / `G`           | first / last row                                                                                                  |
+| `ctrl+d` / `ctrl+u` | page down / up                                                                                                    |
+| `h` / `l`           | previous / next tab                                                                                               |
+| `J` / `K`           | scroll the details pane                                                                                           |
+| `space` (or `m`)    | choose / un-choose the highlighted combination                                                                    |
+| `x`                 | export your chosen combinations to CSV                                                                            |
+| `C`                 | clear all choices for this term                                                                                   |
+| `d`                 | "Distinct only" on/off (on by default: hides combinations sharing a class with a better one)                      |
+| `+` / `-`           | weekly hours up / down                                                                                            |
+| `t` / `T`           | next / previous term                                                                                              |
+| `e`                 | edit this term's preferences in vim (creates the file from last term's if missing, new names at 0 marked `# new`) |
+| `o`                 | edit this term's offerings in vim (fix a name, a schedule, or set USE to `n`)                                     |
+| `O`                 | same, only the rows the importer flagged                                                                          |
+| `a`                 | on the Offerings tab: accept the highlighted flagged row as the app read it                                       |
+| `f`                 | edit `fixes.toml` in vim; every term is rebuilt after                                                             |
+| `i`                 | (re)import every PDF in the PDF folder                                                                            |
+| `r` / `q`           | reload / quit                                                                                                     |
+
+## Choosing and exporting
+
+Highlight a combination and press `space`; a check mark appears and the top bar
+counts "Chosen N of 8". The target is 8 by default; change it with `CHOICES = 10`
+ under `[OPTIONS]` in the term's preference file (choosing more than the target
+ is always allowed). The **Chosen** tab lists your choices, best score first;
+ `space` there removes one.
+
+`x` writes `choices-YYYYSS.csv` to your downloads folder (or `$ENCARGOS_EXPORT`), one line per class:
+
+    choice,score,weekly_hours,campus,discipline,course,schedule,days,shift,slots,hours,class_score
+
+Choices are kept in the database, so they survive restarts. Scores in the export
+use your current preferences.
+
+Tabs: **Ranking** (combinations, with the score breakdown of the selected one on
+the right), **Chosen**, **Offerings** (every class with its score and flags),
+**Unrated** (names in the PDF your preference file doesn't mention yet; they
+count 0).
+
+Command line, for scripts or a quick look:
+
+    encargos paths                          # where data, database and exports live
+    encargos import [file.pdf ...]          # default: everything in the PDF folder
+    encargos issues -t 202602               # what the importer flagged
+    encargos edit -t 202602 [--flagged]     # fix offerings in vim
+    encargos accept -t 202602 [POS ...]     # accept flagged rows (default: all acceptable)
+    encargos new-term 202701 [--from 202602]
+    encargos rank -t 202602 -l 12 -n 5 [--distinct]
+    encargos export -t 202602 [-o file.csv]  # chosen combinations to CSV
+
+The editor is vim; set `ENCARGOS_EDITOR` to use something else.
+
+## Scoring
+
+Class score = CAMPUS + CURSO + DISCIPLINA + HORARIO weights. A name the
+preference file lacks counts 0. Classes scoring under `MIN_CLASS_SCORE`
+(default 1, i.e. the old "> 0") are left out.
+
+A combination is a set of classes that don't clash (same day, shift and slot)
+and whose hours add up to the weekly load. Hours = days x slots, so 246M23 is
+6h, 24M45 is 4h, 6M123 is 3h. Any load works, not only 8-16.
+
+Combination score = sum of class scores + bonuses. Each bonus is added when it
+holds and subtracted when it doesn't, as in core.py:
+
+    [BONUS]
+    SAME_CAMPUS     = 1   # all classes on one campus
+    SAME_DISCIPLINE = 1   # all classes the same discipline
+    CONTIGUOUS      = 1   # same days and shift, slots back to back (24M23 + 24M45)
+    FEWEST_CLASSES  = 1   # uses the fewest classes any combination needs
+
+    [OPTIONS]
+    MIN_CLASS_SCORE = 1
+    LOAD            = 12  # weekly hours the interface starts with
+    CHOICES         = 8   # how many combinations you mean to choose
+
+Both sections are optional; these are the defaults. Set a bonus to 0 to turn it off.
+
+## How the PDF is cleaned
+
+The importer reads the PDF tables cell by cell, keeping campus and shift
+headers. Text is uppercased and accents removed; names are then matched
+ignoring spaces and punctuation against `fixes.toml`, your preference files
+and any well-spaced spelling seen in another PDF. So "CálculoNumérico" in the
+2025 PDFs becomes CALCULO NUMERICO without a fix. What can't be matched is
+flagged (unrecognized name, missing name, odd schedule like EaD, schedule
+shift different from the MANHÃ/TARDE/NOITE header) and stays visible for you
+to fix with `O` or with a line in `fixes.toml`.
+
+The database keeps the PDF text and your corrections separately, so re-importing
+a PDF or changing `fixes.toml` never loses your corrections. Browse it with
+`sqlite3 ~/.local/share/encargos/encargos.db 'select * from offerings'`.
+
+## Checking what you fix
+
+When vim closes, every value you typed goes through the same checks as the PDF
+text: names are matched against `fixes.toml`, your preference files and the
+other PDFs, and the schedule must be a valid code. A row that still fails
+stays flagged, marked `(edited)`, and shows in the yellow count and in `O`.
+
+To check a value against the PDF itself, use the row's POS: `2.25.1` is page 2,
+table row 25, first column pair (left to right). Each flagged row in vim also
+shows the PDF's own text on the `# !` line above it.
+
+To accept what the app guessed, without typing anything:
+
+- in the interface, go to the Offerings tab, highlight the row and press `a`;
+- in vim (`O`), delete the row's `# !` line (`dd`) and save;
+- from the shell, `encargos accept -t 202602 2.25.1` (or no POS for all).
+
+To remove a class (a row that shouldn't be there, like the three 2026-2 cells
+with a schedule but no name), delete its line in vim (`dd`) and save. The class
+gets USE `n`, leaves the ranking and stops being flagged. To bring it back,
+press `o` and set its USE to `y`. Quit vim with `:cq` to cancel all changes.
+
+An accepted row is marked `accepted` instead of flagged, and any new name in it
+is added to `fixes.toml` with an `# accepted` comment, so other terms know it
+too. Rows with a *missing* name can't be accepted: there's nothing to accept,
+so fill the name in.
+
+If the name you typed is right but new (a course the department never served
+before), add it to `fixes.toml` with `f` and the flag goes away.
+
+## Tests
+
+    pip install -e ".[dev]" && python -m pytest
+
+The import tests use the department's PDFs in `tests/data/pdf`. `.gitignore`
+keeps them out of git so they aren't published, and those tests are skipped
+when the PDFs are missing.
+
+## Publishing to PyPI
+
+`.github/workflows/publish.yml` tests, builds and uploads the package when you
+publish a GitHub release. It uses PyPI trusted publishing, so no token is
+stored. Set it up once:
+
+1. On pypi.org: Account > Publishing > Add a pending publisher, with project
+   `encargos`, your GitHub user and repository, workflow `publish.yml` and
+   environment `pypi`.
+2. On GitHub: Settings > Environments > New environment, named `pypi`.
+
+Then for each release: bump `version` in `pyproject.toml`, commit, push, and
+create a release with the tag `v` + version (e.g. `v0.4.0`). The workflow
+refuses a tag that doesn't match the version.
