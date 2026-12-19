@@ -9,6 +9,7 @@ Every location can be changed with an environment variable:
     ENCARGOS_FIXES   typo fixes             $ENCARGOS_HOME/fixes.toml
     ENCARGOS_EXPORT  where CSVs are saved   your downloads folder
     ENCARGOS_EDITOR  editor command         vim
+    ENCARGOS_THEME   interface theme        textual-dark (any Textual theme name)
 
 The --data option of the command line takes the place of ENCARGOS_HOME.
 """
@@ -25,7 +26,7 @@ from pathlib import Path
 TERM_RE = re.compile(r"^(20[0-9]{2})(0[12])$")
 DEFAULT_FIXES = Path(__file__).with_name("fixes_default.toml")
 ENV_VARS = ("ENCARGOS_HOME", "ENCARGOS_DB", "ENCARGOS_PREFS", "ENCARGOS_PDF",
-            "ENCARGOS_FIXES", "ENCARGOS_EXPORT", "ENCARGOS_EDITOR")
+            "ENCARGOS_FIXES", "ENCARGOS_EXPORT", "ENCARGOS_EDITOR", "ENCARGOS_THEME")
 
 
 def _env_path(name: str) -> Path | None:
@@ -95,6 +96,11 @@ def editor() -> list[str]:
     return cmd.split()
 
 
+def theme() -> str | None:
+    """Interface theme from $ENCARGOS_THEME, or None for Textual's default."""
+    return os.environ.get("ENCARGOS_THEME", "").strip() or None
+
+
 def current_term(today: date | None = None) -> str:
     today = today or date.today()
     return f"{today.year}{1 if today.month <= 6 else 2:02d}"
@@ -117,5 +123,5 @@ def valid_term(term: str) -> bool:
 def describe(p: Paths) -> str:
     rows = [("data", p.home), ("database", p.db), ("preferences", p.prefs_dir),
             ("PDFs", p.pdf_dir), ("fixes", p.fixes), ("exports", p.export_dir),
-            ("editor", " ".join(editor()))]
+            ("editor", " ".join(editor())), ("theme", theme() or "textual-dark (default)")]
     return "\n".join(f"{k:<12} {v}" for k, v in rows)

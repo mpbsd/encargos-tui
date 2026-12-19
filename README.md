@@ -5,24 +5,28 @@ by the weights in your preference file. The highest score is on top.
 
 ## Install
 
-    pipx install encargos-tui        # or: pip install encargos
+    pipx install encargos-tui    # or: pip install encargos-tui
+
+The command is still `encargos`.
 
 From a checkout: `pip install -e ".[dev]"`.
 
 ## Where things live
 
 Everything can be moved with an environment variable. `encargos paths` shows
-the current values.
+the current values. To try themes, press `ctrl+p` and pick **Theme**, then put
+the one you like in `ENCARGOS_THEME` (e.g. in `~/.bashrc`).
 
-| variable          | what                           | default                                                                        |
-| ----------        | ------                         | ---------                                                                      |
-| `ENCARGOS_HOME`   | data folder                    | `~/.local/share/encargos` (`$XDG_DATA_HOME/encargos`)                          |
-| `ENCARGOS_DB`     | SQLite database                | `$ENCARGOS_HOME/encargos.db`                                                   |
-| `ENCARGOS_PREFS`  | preference files `YYYYSS.toml` | `$ENCARGOS_HOME/prefs`                                                         |
-| `ENCARGOS_PDF`    | offering PDFs `YYYYSS.pdf`     | `$ENCARGOS_HOME/pdf`                                                           |
-| `ENCARGOS_FIXES`  | typo fixes                     | `$ENCARGOS_HOME/fixes.toml`                                                    |
-| `ENCARGOS_EXPORT` | where CSV exports go           | your downloads folder: the XDG setting, else `~/downloads`, else `~/Downloads` |
-| `ENCARGOS_EDITOR` | editor command                 | `vim`                                                                          |
+| variable          | what                                                                    | default                                                                        |
+| ----------        | ------                                                                  | ---------                                                                      |
+| `ENCARGOS_HOME`   | data folder                                                             | `~/.local/share/encargos` (`$XDG_DATA_HOME/encargos`)                          |
+| `ENCARGOS_DB`     | SQLite database                                                         | `$ENCARGOS_HOME/encargos.db`                                                   |
+| `ENCARGOS_PREFS`  | preference files `YYYYSS.toml`                                          | `$ENCARGOS_HOME/prefs`                                                         |
+| `ENCARGOS_PDF`    | offering PDFs `YYYYSS.pdf`                                              | `$ENCARGOS_HOME/pdf`                                                           |
+| `ENCARGOS_FIXES`  | typo fixes                                                              | `$ENCARGOS_HOME/fixes.toml`                                                    |
+| `ENCARGOS_EXPORT` | where CSV exports go                                                    | your downloads folder: the XDG setting, else `~/downloads`, else `~/Downloads` |
+| `ENCARGOS_EDITOR` | editor command                                                          | `vim`                                                                          |
+| `ENCARGOS_THEME`  | interface theme, e.g. `gruvbox`, `nord`, `tokyo-night`, `textual-light` | `textual-dark`                                                                 |
 
 `--data DIR` on the command line takes the place of `ENCARGOS_HOME`.
 `fixes.toml` is created from the app's built-in list the first time.
@@ -59,23 +63,22 @@ again to hide the list (or `ctrl+p` and pick **Keys**).
 
 ## Choosing and exporting
 
-Highlight a combination and press `space`; a check mark appears and the top bar
-counts "Chosen N of 8". The target is 8 by default; change it with `CHOICES = 10`
- under `[OPTIONS]` in the term's preference file (choosing more than the target
- is always allowed). The **Chosen** tab lists your choices, best score first;
- `space` there removes one.
+Highlight a combination and press `space`; a check mark appears and the top
+bar counts "Chosen N of 8". The target is 8 by default; change it with
+`CHOICES = 10` under `[OPTIONS]` in the term's preference file (choosing more
+than the target is always allowed). The **Chosen** tab lists your choices,
+best score first; `space` there removes one.
 
 `x` writes `choices-YYYYSS.csv` to your downloads folder (or `$ENCARGOS_EXPORT`), one line per class:
 
     choice,score,weekly_hours,campus,discipline,course,schedule,days,shift,slots,hours,class_score
 
-Choices are kept in the database, so they survive restarts. Scores in the export
-use your current preferences.
+Choices are kept in the database, so they survive restarts. Scores in the
+export use your current preferences.
 
-Tabs: **Ranking** (combinations, with the score breakdown of the selected one on
-the right), **Chosen**, **Offerings** (every class with its score and flags),
-**Unrated** (names in the PDF your preference file doesn't mention yet; they
-count 0).
+Tabs: **Ranking** (combinations, with the score breakdown of the selected one
+on the right), **Chosen**, **Offerings** (every class with its score and flags), **Unrated**
+(names in the PDF your preference file doesn't mention yet; they count 0).
 
 Command line, for scripts or a quick look:
 
@@ -127,9 +130,9 @@ flagged (unrecognized name, missing name, odd schedule like EaD, schedule
 shift different from the MANHÃ/TARDE/NOITE header) and stays visible for you
 to fix with `O` or with a line in `fixes.toml`.
 
-The database keeps the PDF text and your corrections separately, so re-importing
-a PDF or changing `fixes.toml` never loses your corrections. Browse it with
-`sqlite3 ~/.local/share/encargos/encargos.db 'select * from offerings'`.
+The database keeps the PDF text and your corrections separately, so
+re-importing a PDF or changing `fixes.toml` never loses your corrections.
+Browse it with `sqlite3 ~/.local/share/encargos/encargos.db 'select * from offerings'`.
 
 ## Checking what you fix
 
@@ -171,15 +174,19 @@ when the PDFs are missing.
 
 ## Publishing to PyPI
 
-`.github/workflows/publish.yml` tests, builds and uploads the package when you
-publish a GitHub release. It uses PyPI trusted publishing, so no token is
-stored. Set it up once:
+`.github/workflows/publish.yml` (the folder must be `workflows`, plural) tests,
+builds and uploads `encargos-tui` when a `v*` tag is pushed. It uses PyPI
+trusted publishing, so no token is stored. The pending publisher on pypi.org
+must match exactly: project `encargos-tui`, your GitHub user and repository,
+workflow `publish.yml`, environment `pypi`.
 
-1. On pypi.org: Account > Publishing > Add a pending publisher, with project
-   `encargos`, your GitHub user and repository, workflow `publish.yml` and
-   environment `pypi`.
-2. On GitHub: Settings > Environments > New environment, named `pypi`.
+For each release:
 
-Then for each release: bump `version` in `pyproject.toml`, commit, push, and
-create a release with the tag `v` + version (e.g. `v0.4.0`). The workflow
-refuses a tag that doesn't match the version.
+    # bump version in pyproject.toml, then
+    git commit -am "Release 0.4.2"
+    git tag v0.4.2
+    git push origin main v0.4.2
+
+Creating a GitHub release with a new `v0.4.2` tag works too, and so does
+"Run workflow" in the Actions tab. The workflow refuses a tag that doesn't
+match the version in `pyproject.toml`.

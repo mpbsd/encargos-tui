@@ -12,7 +12,7 @@ from textual.widgets import (DataTable, Footer, Header, Label, Select, Static, S
                              TabbedContent, TabPane)
 
 from . import choices, db, editing, pdfimport, schedule
-from .config import Paths, current_term, next_term
+from .config import Paths, current_term, next_term, theme
 from .prefs import Prefs, seed
 from .rank import Combo, distinct, rank
 
@@ -140,6 +140,14 @@ class EncargosApp(App):
         yield Footer()
 
     def on_mount(self) -> None:
+        wanted = theme()
+        if wanted:
+            if wanted in self.available_themes:
+                self.theme = wanted
+            else:
+                names = ", ".join(sorted(self.available_themes))
+                self.notify(f"ENCARGOS_THEME={wanted!r} is not a theme. Try one of: {names}",
+                            severity="warning", timeout=12)
         self.query_one("#combos", DataTable).add_columns("#", "✓", "Score", "Classes", "Hours", "Combination")
         self.query_one("#chosen", DataTable).add_columns("#", "Score", "Hours", "Combination")
         self.query_one("#offers", DataTable).add_columns(
