@@ -2,7 +2,7 @@
 #
 # Uses PyPI "trusted publishing": no token to store. One-time setup on pypi.org:
 #   Your account > Publishing > Add a new pending publisher
-#     PyPI project name: encargos
+#     PyPI project name: encargos-tui
 #     Owner / Repository: your GitHub user / this repository
 #     Workflow name:      publish.yml
 #     Environment name:   pypi
@@ -58,7 +58,7 @@ jobs:
     runs-on: ubuntu-latest
     environment:
       name: pypi
-      url: https://pypi.org/p/encargos
+      url: https://pypi.org/p/encargos-tui
     permissions:
       id-token: write   # needed for trusted publishing
     steps:
