@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "encargos-tui"
-version = "0.4.3"
+version = "0.4.4"
 description = "Choose which disciplines to teach next term, ranked by your preferences"
 readme = "README.md"
 license = "MIT"

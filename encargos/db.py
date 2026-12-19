@@ -44,6 +44,10 @@ CREATE TABLE IF NOT EXISTS overrides (
     ok         INTEGER,            -- 1 = you accepted the remaining flags
     PRIMARY KEY (term, pos)
 );
+CREATE TABLE IF NOT EXISTS settings (
+    key   TEXT PRIMARY KEY,
+    value TEXT
+);
 CREATE TABLE IF NOT EXISTS offerings (
     term       TEXT NOT NULL,
     pos        TEXT NOT NULL,
@@ -267,3 +271,13 @@ def save_overrides(con, term: str, changes: dict[str, dict]) -> None:
                     " note, use, ok) VALUES (?,?,?,?,?,?,?,?,?)",
                     (term, pos, *(ch.get(f) for f in FIELDS), ch.get("use"), ch.get("ok")),
                 )
+
+
+def get_setting(con, key: str, default: str | None = None) -> str | None:
+    r = con.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
+    return r[0] if r else default
+
+
+def set_setting(con, key: str, value: str) -> None:
+    with con:
+        con.execute("INSERT OR REPLACE INTO settings VALUES (?,?)", (key, value))

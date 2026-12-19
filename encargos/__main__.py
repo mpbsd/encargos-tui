@@ -39,8 +39,10 @@ def main(argv=None) -> None:
     s.add_argument("-l", "--load", type=int)
 
     s = sub.add_parser("import", help="read offering PDFs into the database")
-    s.add_argument("pdf", nargs="*", type=Path, help="default: every PDF in the PDF folder (encargos paths)")
-    s.add_argument("-t", "--term", help="term, if the PDF title doesn't say")
+    s.add_argument("pdf", nargs="*",
+                   help="files, folders or globs like '~/downloads/*.pdf' or 'pdfs/**/2026*.pdf' "
+                        "(default: every PDF in the PDF folder, see encargos paths)")
+    s.add_argument("-t", "--term", help="term, if the PDF title doesn't say (one file only)")
 
     s = sub.add_parser("issues", help="list offerings the importer flagged")
     s.add_argument("-t", "--term")
@@ -87,7 +89,13 @@ def main(argv=None) -> None:
         EncargosApp(p, getattr(a, "term", None), getattr(a, "load", None)).run()
 
     elif a.cmd == "import":
-        pdfs = a.pdf or sorted(p.pdf_dir.glob("*.pdf"))
+        pdfs, missing = pdfimport.expand(a.pdf, p.pdf_dir)
+        for m in missing:
+            print(f"No PDF matches {m}", file=sys.stderr)
+        if a.term and len(pdfs) > 1:
+            sys.exit("-t/--term only works with a single PDF.")
+        if not pdfs:
+            sys.exit(1)
         for f in pdfs:
             term, n = pdfimport.import_pdf(con, p, f, a.term)
             flagged = [o for o in db.offerings(con, term) if o.issues]

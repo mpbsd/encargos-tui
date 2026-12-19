@@ -17,21 +17,21 @@ Everything can be moved with an environment variable. `encargos paths` shows
 the current values. To try themes, press `ctrl+p` and pick **Theme**, then put
 the one you like in `ENCARGOS_THEME` (e.g. in `~/.bashrc`).
 
-| variable          | what                                                                    | default                                                                        |
-| ----------        | ------                                                                  | ---------                                                                      |
-| `ENCARGOS_HOME`   | data folder                                                             | `~/.local/share/encargos` (`$XDG_DATA_HOME/encargos`)                          |
-| `ENCARGOS_DB`     | SQLite database                                                         | `$ENCARGOS_HOME/encargos.db`                                                   |
-| `ENCARGOS_PREFS`  | preference files `YYYYSS.toml`                                          | `$ENCARGOS_HOME/prefs`                                                         |
-| `ENCARGOS_PDF`    | offering PDFs `YYYYSS.pdf`                                              | `$ENCARGOS_HOME/pdf`                                                           |
-| `ENCARGOS_FIXES`  | typo fixes                                                              | `$ENCARGOS_HOME/fixes.toml`                                                    |
-| `ENCARGOS_EXPORT` | where CSV exports go                                                    | your downloads folder: the XDG setting, else `~/downloads`, else `~/Downloads` |
-| `ENCARGOS_EDITOR` | editor command                                                          | `vim`                                                                          |
-| `ENCARGOS_THEME`  | interface theme, e.g. `gruvbox`, `nord`, `tokyo-night`, `textual-light` | `textual-dark`                                                                 |
+| variable | what | default |
+|----------|------|---------|
+| `ENCARGOS_HOME` | data folder | `~/.local/share/encargos` (`$XDG_DATA_HOME/encargos`) |
+| `ENCARGOS_DB` | SQLite database | `$ENCARGOS_HOME/encargos.db` |
+| `ENCARGOS_PREFS` | preference files `YYYYSS.toml` | `$ENCARGOS_HOME/prefs` |
+| `ENCARGOS_PDF` | offering PDFs `YYYYSS.pdf` | `$ENCARGOS_HOME/pdf` |
+| `ENCARGOS_FIXES` | typo fixes | `$ENCARGOS_HOME/fixes.toml` |
+| `ENCARGOS_EXPORT` | where CSV exports go | your downloads folder: the XDG setting, else `~/downloads`, else `~/Downloads` |
+| `ENCARGOS_EDITOR` | editor command | `vim` |
+| `ENCARGOS_THEME` | interface theme, e.g. `gruvbox`, `nord`, `tokyo-night`, `textual-light` | `textual-dark` |
 
 `--data DIR` on the command line takes the place of `ENCARGOS_HOME`.
 `fixes.toml` is created from the app's built-in list the first time.
-`encargos import some/where/202701.pdf` reads a PDF from anywhere and keeps a
-copy in the PDF folder.
+Imported PDFs can come from anywhere (a path, a folder or a glob); a copy is
+kept in the PDF folder so they can be re-read later.
 
 ## Use
 
@@ -40,26 +40,26 @@ copy in the PDF folder.
 The footer only shows the everyday keys. Press `?` to see all of them and `?`
 again to hide the list (or `ctrl+p` and pick **Keys**).
 
-| key                 | does                                                                                                              |
-| -----               | ------                                                                                                            |
-| `j` / `k`           | down / up                                                                                                         |
-| `g` / `G`           | first / last row                                                                                                  |
-| `ctrl+d` / `ctrl+u` | page down / up                                                                                                    |
-| `h` / `l`           | previous / next tab                                                                                               |
-| `J` / `K`           | scroll the details pane                                                                                           |
-| `space` (or `m`)    | choose / un-choose the highlighted combination                                                                    |
-| `x`                 | export your chosen combinations to CSV                                                                            |
-| `C`                 | clear all choices for this term                                                                                   |
-| `d`                 | "Distinct only" on/off (on by default: hides combinations sharing a class with a better one)                      |
-| `+` / `-`           | weekly hours up / down                                                                                            |
-| `t` / `T`           | next / previous term                                                                                              |
-| `e`                 | edit this term's preferences in vim (creates the file from last term's if missing, new names at 0 marked `# new`) |
-| `o`                 | edit this term's offerings in vim (fix a name, a schedule, or set USE to `n`)                                     |
-| `O`                 | same, only the rows the importer flagged                                                                          |
-| `a`                 | on the Offerings tab: accept the highlighted flagged row as the app read it                                       |
-| `f`                 | edit `fixes.toml` in vim; every term is rebuilt after                                                             |
-| `i`                 | (re)import every PDF in the PDF folder                                                                            |
-| `r` / `q`           | reload / quit                                                                                                     |
+| key | does |
+|-----|------|
+| `j` / `k` | down / up |
+| `g` / `G` | first / last row |
+| `ctrl+d` / `ctrl+u` | page down / up |
+| `h` / `l` | previous / next tab |
+| `J` / `K` | scroll the details pane |
+| `space` (or `m`) | choose / un-choose the highlighted combination |
+| `x` | export your chosen combinations to CSV |
+| `C` | clear all choices for this term |
+| `d` | "Distinct only" on/off (on by default: hides combinations sharing a class with a better one) |
+| `+` / `-` | weekly hours up / down |
+| `t` / `T` | next / previous term |
+| `e` | edit this term's preferences in vim (creates the file from last term's if missing, new names at 0 marked `# new`) |
+| `o` | edit this term's offerings in vim (fix a name, a schedule, or set USE to `n`) |
+| `O` | same, only the rows the importer flagged |
+| `a` | on the Offerings tab: accept the highlighted flagged row as the app read it |
+| `f` | edit `fixes.toml` in vim; every term is rebuilt after |
+| `i` | import PDFs: type a file, folder or shell glob (`~/downloads/*.pdf`, `~/pdfs/**/2026*.pdf`); shows what matches as you type, `→` completes paths, remembers the last one |
+| `r` / `q` | reload / quit |
 
 ## Choosing and exporting
 
@@ -83,7 +83,8 @@ on the right), **Chosen**, **Offerings** (every class with its score and flags),
 Command line, for scripts or a quick look:
 
     encargos paths                          # where data, database and exports live
-    encargos import [file.pdf ...]          # default: everything in the PDF folder
+    encargos import [PATH|GLOB ...]         # default: everything in the PDF folder
+    encargos import '~/downloads/*.pdf'     # quote globs to let encargos expand them (adds ** support)
     encargos issues -t 202602               # what the importer flagged
     encargos edit -t 202602 [--flagged]     # fix offerings in vim
     encargos accept -t 202602 [POS ...]     # accept flagged rows (default: all acceptable)

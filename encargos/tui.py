@@ -7,8 +7,10 @@ from rich.text import Text
 from textual import on
 from textual.app import App, ComposeResult, SuspendNotSupported
 from textual.binding import Binding
-from textual.containers import Horizontal, VerticalScroll
-from textual.widgets import (DataTable, Footer, Header, Label, Select, Static, Switch,
+from textual.containers import Horizontal, Vertical, VerticalScroll
+from textual.screen import ModalScreen
+from textual.suggester import Suggester
+from textual.widgets import (DataTable, Footer, Header, Input, Label, Select, Static, Switch,
                              TabbedContent, TabPane)
 
 from . import choices, db, editing, pdfimport, schedule
@@ -59,6 +61,71 @@ class VimTable(DataTable):
     ]
 
 
+class PathSuggester(Suggester):
+    """Completes file and folder names as you type (accept with the right arrow)."""
+
+    def __init__(self):
+        super().__init__(use_cache=False, case_sensitive=True)
+
+    async def get_suggestion(self, value: str) -> str | None:
+        import glob
+        import os
+        if not value or any(c in value for c in "*?["):
+            return None
+        expanded = os.path.expanduser(value)
+        hits = sorted(glob.glob(glob.escape(expanded) + "*"))
+        if not hits:
+            return None
+        hit = hits[0] + ("/" if os.path.isdir(hits[0]) else "")
+        return value + hit[len(expanded):]
+
+
+class ImportScreen(ModalScreen[str | None]):
+    """Ask which PDFs to import: a path, a folder or a shell glob."""
+
+    BINDINGS = [Binding("escape", "cancel", "Cancel")]
+    CSS = """
+    ImportScreen { align: center middle; }
+    #box { width: 90; height: auto; border: thick $primary; padding: 1 2; background: $surface; }
+    #box Input { margin: 1 0; }
+    #matches { color: $text-muted; height: auto; max-height: 8; }
+    """
+
+    def __init__(self, initial: str):
+        super().__init__()
+        self.initial = initial
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="box"):
+            yield Label("[b]Import PDFs[/b]  a file, folder or shell glob, e.g. ~/downloads/*.pdf")
+            yield Input(value=self.initial, id="pattern", suggester=PathSuggester())
+            yield Static("", id="matches")
+            yield Label("[dim]enter import · → complete path · esc cancel[/]")
+
+    def on_mount(self) -> None:
+        self._preview(self.initial)
+
+    @on(Input.Changed, "#pattern")
+    def _changed(self, ev: Input.Changed) -> None:
+        self._preview(ev.value)
+
+    def _preview(self, value: str) -> None:
+        pdfs, _ = pdfimport.expand([value]) if value.strip() else ([], [])
+        w = self.query_one("#matches", Static)
+        if not pdfs:
+            w.update("[yellow]No PDF matches yet.[/]")
+            return
+        names = ", ".join(p.name for p in pdfs[:12]) + (" …" if len(pdfs) > 12 else "")
+        w.update(f"{len(pdfs)} PDF{'s' if len(pdfs) != 1 else ''}: {names}")
+
+    @on(Input.Submitted, "#pattern")
+    def _submit(self, ev: Input.Submitted) -> None:
+        self.dismiss(ev.value.strip() or None)
+
+    def action_cancel(self) -> None:
+        self.dismiss(None)
+
+
 TABS = ["tab-rank", "tab-chosen", "tab-offers", "tab-unrated"]
 
 
@@ -92,7 +159,7 @@ class EncargosApp(App):
         Binding("O", "edit_offerings(True)", "Fix flagged offerings (vim)", show=False),
         Binding("a", "accept", "Accept flagged row", show=False),
         Binding("f", "edit_fixes", "Edit fixes.toml (vim)", show=False),
-        Binding("i", "import_pdfs", "Import PDFs", show=False),
+        Binding("i", "import_pdfs", "Import PDFs (path or glob)", show=False),
         Binding("d", "toggle_distinct", "Toggle distinct only", show=False),
         Binding("C", "clear_choices", "Clear all choices for this term", show=False),
         Binding("plus,equals_sign", "load(1)", "Weekly hours +1", show=False),
@@ -153,7 +220,7 @@ class EncargosApp(App):
         self.query_one("#offers", DataTable).add_columns(
             "Pos", "Use", "Campus", "Discipline", "Course", "Schedule", "h", "Score", "Flags")
         if not db.terms(self.con) and any(self.paths.pdf_dir.glob("*.pdf")):
-            self.action_import_pdfs()
+            self._import(sorted(self.paths.pdf_dir.glob("*.pdf")))
         else:
             db.rebuild(self.con, self.paths)
         self._fill_terms()
@@ -193,7 +260,7 @@ class EncargosApp(App):
         else:
             msg.append(f"No preferences for this term yet: press [b]e[/] to create {ppath.name}")
         if not offs:
-            msg.append(f"No offerings for this term: put {self.term}.pdf in {self.paths.pdf_dir} and press [b]i[/]")
+            msg.append("No offerings for this term: press [b]i[/] to import its PDF")
         if self.load_hours is None:
             self.load_hours = (self.prefs.options.get("LOAD", 12) if self.prefs else 12)
             self.query_one("#load", Select).value = self.load_hours
@@ -380,10 +447,21 @@ class EncargosApp(App):
         self.refresh_all()
 
     def action_import_pdfs(self) -> None:
-        pdfs = sorted(self.paths.pdf_dir.glob("*.pdf"))
-        if not pdfs:
-            self.notify(f"No PDFs in {self.paths.pdf_dir}", severity="warning")
+        """Ask for a path or glob, then import the PDFs it matches."""
+        last = db.get_setting(self.con, "import_pattern") or str(self.paths.pdf_dir / "*.pdf")
+        self.push_screen(ImportScreen(last), self._import_pattern)
+
+    def _import_pattern(self, pattern: str | None) -> None:
+        if not pattern:
             return
+        pdfs, _ = pdfimport.expand([pattern])
+        if not pdfs:
+            self.notify(f"No PDF matches {pattern}", severity="warning")
+            return
+        db.set_setting(self.con, "import_pattern", pattern)
+        self._import(pdfs)
+
+    def _import(self, pdfs) -> None:
         done = []
         for pdf in pdfs:
             try:

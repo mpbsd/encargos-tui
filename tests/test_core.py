@@ -226,3 +226,22 @@ def test_downloads_dir(monkeypatch, tmp_path):
     (tmp_path / "dl").mkdir()
     (tmp_path / "cfg" / "user-dirs.dirs").write_text('XDG_DOWNLOAD_DIR="$HOME/dl"\n')
     assert config.downloads_dir() == tmp_path / "dl"
+
+
+def test_expand_globs(tmp_path, monkeypatch):
+    (tmp_path / "a").mkdir()
+    (tmp_path / "a" / "b").mkdir()
+    for f in ("a/202601.pdf", "a/b/202602.pdf", "a/notes.txt", "a/b/X.PDF"):
+        (tmp_path / f).write_bytes(b"%PDF")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    pdfs, missing = pdfimport.expand(["~/a/*.pdf"])
+    assert [p.name for p in pdfs] == ["202601.pdf"] and not missing
+    pdfs, _ = pdfimport.expand([str(tmp_path / "a" / "**" / "*.pdf")])
+    assert sorted(p.name for p in pdfs) == ["202601.pdf", "202602.pdf"]
+    pdfs, _ = pdfimport.expand([str(tmp_path / "a" / "b")])  # a folder
+    assert sorted(p.name for p in pdfs) == ["202602.pdf", "X.PDF"]
+    monkeypatch.setenv("PDFS", str(tmp_path / "a"))
+    pdfs, missing = pdfimport.expand(["$PDFS/2026*.pdf", "~/nothing*.pdf"])
+    assert [p.name for p in pdfs] == ["202601.pdf"] and missing == [str(tmp_path / "nothing*.pdf")]
+    pdfs, _ = pdfimport.expand([], tmp_path / "a")
+    assert [p.name for p in pdfs] == ["202601.pdf"]

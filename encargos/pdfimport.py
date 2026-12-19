@@ -6,6 +6,8 @@ per row, with campus and shift (MANHÃ/TARDE/NOITE) headers between them.
 
 from __future__ import annotations
 
+import glob
+import os
 import re
 import shutil
 from pathlib import Path
@@ -67,3 +69,32 @@ def import_pdf(con, p: Paths, path: Path, term: str | None = None) -> tuple[str,
     db.store_raw(con, term, str(keep), cells)
     db.rebuild(con, p)  # names learned from this PDF can fix older terms too
     return term, len(cells)
+
+
+def expand(patterns, default_dir: Path | None = None) -> tuple[list[Path], list[str]]:
+    """Turn paths, folders and shell globs into PDF files.
+
+    Accepts '~', $VARS, '*', '?', '[..]' and '**' (any depth). A folder means
+    every PDF in it. Returns (pdfs, patterns that matched nothing).
+    """
+    found: dict[Path, None] = {}
+    missing = []
+    for pat in patterns or []:
+        pat = os.path.expandvars(os.path.expanduser(str(pat).strip()))
+        if not pat:
+            continue
+        hits = [Path(h) for h in glob.glob(pat, recursive=True)] or (
+            [Path(pat)] if Path(pat).exists() else [])
+        n = 0
+        for h in sorted(hits):
+            files = sorted(h.glob("*.pdf")) + sorted(h.glob("*.PDF")) if h.is_dir() else [h]
+            for f in files:
+                if f.is_file() and f.suffix.lower() == ".pdf":
+                    found[f.resolve()] = None
+                    n += 1
+        if not n:
+            missing.append(pat)
+    if not patterns and default_dir is not None:
+        for f in sorted(default_dir.glob("*.pdf")):
+            found[f.resolve()] = None
+    return list(found), missing
