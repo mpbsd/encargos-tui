@@ -51,27 +51,39 @@ Term, weekly hours and distinct-only are changed in vim: press `s`, edit
 and save (`:wq`; `:cq` cancels). A mistake reopens the file with an `# ERROR:`
 line on top. The app remembers these settings between runs.
 
-| key                 | does                                                                                                                                                                     |
-| -----               | ------                                                                                                                                                                   |
-| `j` / `k`           | down / up                                                                                                                                                                |
-| `g` / `G`           | first / last row                                                                                                                                                         |
-| `ctrl+d` / `ctrl+u` | page down / up                                                                                                                                                           |
-| `h` / `l`           | previous / next tab                                                                                                                                                      |
-| `J` / `K`           | scroll the details pane                                                                                                                                                  |
-| `s`                 | settings in vim: term, weekly hours, distinct-only                                                                                                                       |
-| `space` (or `m`)    | choose / un-choose the highlighted combination                                                                                                                           |
-| `x`                 | export your chosen combinations to CSV                                                                                                                                   |
-| `C`                 | clear all choices for this term                                                                                                                                          |
-| `d`                 | "Distinct only" on/off (on by default: hides combinations sharing a class with a better one)                                                                             |
-| `+` / `-`           | weekly hours up / down                                                                                                                                                   |
-| `t` / `T`           | next / previous term                                                                                                                                                     |
-| `e`                 | edit this term's preferences in vim (creates the file from last term's if missing, new names at 0 marked `# new`)                                                        |
-| `o`                 | edit this term's offerings in vim (fix a name, a schedule, or set USE to `n`)                                                                                            |
-| `O`                 | same, only the rows the importer flagged                                                                                                                                 |
-| `a`                 | on the Offerings tab: accept the highlighted flagged row as the app read it                                                                                              |
-| `f`                 | edit `fixes.toml` in vim; every term is rebuilt after                                                                                                                    |
-| `i`                 | import PDFs: type a file, folder or shell glob (`~/downloads/*.pdf`, `~/pdfs/**/2026*.pdf`); shows what matches as you type, `→` completes paths, remembers the last one |
-| `r` / `q`           | reload / quit                                                                                                                                                            |
+| key                 | does                                                                                                                                                                                                     |
+| -----               | ------                                                                                                                                                                                                   |
+| `j` / `k`           | down / up                                                                                                                                                                                                |
+| `g` / `G`           | first / last row                                                                                                                                                                                         |
+| `ctrl+d` / `ctrl+u` | page down / up                                                                                                                                                                                           |
+| `h` / `l`           | previous / next tab                                                                                                                                                                                      |
+| `J` / `K`           | scroll the details pane                                                                                                                                                                                  |
+| `s`                 | settings in vim: term, weekly hours, distinct-only                                                                                                                                                       |
+| `space` (or `m`)    | choose / un-choose the highlighted combination                                                                                                                                                           |
+| `x`                 | export your chosen combinations to CSV                                                                                                                                                                   |
+| `C`                 | clear all choices for this term                                                                                                                                                                          |
+| `d`                 | "Distinct only" on/off (on by default: hides combinations sharing a class with a better one)                                                                                                             |
+| `+` / `-`           | weekly hours up / down                                                                                                                                                                                   |
+| `t` / `T`           | next / previous term                                                                                                                                                                                     |
+| `w`                 | weights in vim for just what's highlighted: the classes of a combination (Ranking, Chosen), one offering (Offerings) or every unrated name (Unrated). Saved into the term's preference file, layout kept |
+| `e`                 | edit this term's preferences in vim (creates the file from last term's if missing, new names at 0 marked `# new`)                                                                                        |
+| `o`                 | edit this term's offerings in vim (fix a name, a schedule, or set USE to `n`)                                                                                                                            |
+| `O`                 | same, only the rows the importer flagged                                                                                                                                                                 |
+| `a`                 | on the Offerings tab: accept the highlighted flagged row as the app read it                                                                                                                              |
+| `I`                 | import older preference files: same box, for `.toml` files                                                                                                                                               |
+| `f`                 | edit `fixes.toml` in vim; every term is rebuilt after                                                                                                                                                    |
+| `i`                 | import PDFs: type the full path of a file, folder or shell glob (`~`, `*`, `?`, `[..]`, `**`); the box starts empty, shows what matches as you type, `→` completes paths                                 |
+| `r` / `q`           | reload / quit                                                                                                                                                                                            |
+
+## Bringing in older preference files
+
+`I` in the interface, or `encargos import-prefs`, takes files named like
+`202501.toml` (the term comes from the name; use `-t 202501` on the command
+line for a file named otherwise). A term without preferences gets a copy of
+the file as it is. If the term already has one, names it lacks are added and
+your current weights are kept; the report says how many differ. On the command
+line, `--replace` overwrites instead, keeping the old file as `.toml.bak`.
+Files that aren't preference files are skipped with the reason.
 
 ## Choosing and exporting
 
@@ -94,15 +106,16 @@ on the right), **Chosen**, **Offerings** (every class with its score and flags),
 
 Command line, for scripts or a quick look:
 
-encargos paths                                  # where data, database and exports live
-encargos import [PATH | GLOB ...]               # default: everything in the PDF folder
-encargos import '~/downloads/*.pdf'             # quote globs to let encargos expand them (adds ** support)
-encargos issues -t 202602                       # what the importer flagged
-encargos edit -t 202602 [--flagged]             # fix offerings in vim
-encargos accept -t 202602 [POS ...]             # accept flagged rows (default: all acceptable)
-encargos new-term 202701 [--from 202602]
-encargos rank -t 202602 -l 12 -n 5 [--distinct]
-encargos export -t 202602 [-o file.csv]         # chosen combinations to CSV
+    encargos paths                          # where data, database and exports live
+    encargos import PATH|GLOB ...           # e.g. encargos import ~/somewhere/*.pdf
+                                            # quote a glob to let encargos expand it (adds ** support)
+    encargos import-prefs PATH|GLOB ... [--replace]   # older preference files
+    encargos issues -t 202602               # what the importer flagged
+    encargos edit -t 202602 [--flagged]     # fix offerings in vim
+    encargos accept -t 202602 [POS ...]     # accept flagged rows (default: all acceptable)
+    encargos new-term 202701 [--from 202602]
+    encargos rank -t 202602 -l 12 -n 5 [--distinct]
+    encargos export -t 202602 [-o file.csv]  # chosen combinations to CSV
 
 The editor is vim; set `ENCARGOS_EDITOR` to use something else.
 

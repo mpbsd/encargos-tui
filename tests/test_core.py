@@ -268,3 +268,60 @@ def test_settings_editor(monkeypatch):
     assert seen[1].startswith("# ERROR: load must be")
     monkeypatch.setattr(ed, "run_editor", lambda path: 1)  # :cq
     assert ed.edit_settings({"term": "202602", "load": 12, "distinct": True}, [], loads) is None
+
+
+def test_update_weights_keeps_layout(tmp_path):
+    from encargos.prefs import update_weights
+    f = tmp_path / "p.toml"
+    f.write_text('[CAMPUS]\n"CAMPUS COLEMAR"   =  0\n"CAMPUS SAMAMBAIA" =  1  # home\n\n'
+                 '[HORARIO]\n"24M23"  =  1\n')
+    update_weights(f, {"CAMPUS": {"campus colemar": -1}, "HORARIO": {"35T45": 0},
+                       "CURSO": {"FISICA": 1}})
+    assert f.read_text() == ('[CAMPUS]\n"CAMPUS COLEMAR"   = -1\n"CAMPUS SAMAMBAIA" =  1  # home\n\n'
+                             '[HORARIO]\n"24M23"  =  1\n"35T45" = 0\n\n[CURSO]\n"FISICA" = 1\n')
+
+
+def test_edit_weights(tmp_path, monkeypatch):
+    import encargos.editing as ed
+    f = tmp_path / "202602.toml"
+    f.write_text('[CAMPUS]\n"CAMPUS SAMAMBAIA" = 1\n\n[CURSO]\n\n[DISCIPLINA]\n"EDO" = 1\n\n[HORARIO]\n')
+    pr = Prefs.load(f)
+    items = [("CAMPUS", "CAMPUS SAMAMBAIA"), ("CURSO", "ZOOTECNIA"),
+             ("DISCIPLINA", "EDO"), ("HORARIO", "24M23"), ("DISCIPLINA", "EDO")]
+
+    def fake(path):
+        t = path.read_text()
+        assert t.count('"EDO"') == 1 and "# unrated" in t
+        path.write_text(t.replace('"EDO" =  1', '"EDO" = -2').replace('"ZOOTECNIA" =  0', '"ZOOTECNIA" = -3'))
+        return 0
+
+    monkeypatch.setattr(ed, "run_editor", fake)
+    assert ed.edit_weights(pr, items, "test") == 3  # EDO changed, ZOOTECNIA and 24M23 now rated
+    pr2 = Prefs.load(f)
+    assert (pr2.weight("DISCIPLINA", "EDO"), pr2.weight("CURSO", "Zootecnia"),
+            pr2.weight("HORARIO", "24M23")) == (-2, -3, 0)
+
+
+def test_import_prefs(tmp_path):
+    from encargos.prefs import import_prefs
+    old = tmp_path / "old"
+    old.mkdir()
+    (old / "202501.toml").write_text('[CAMPUS]\n"CAMPUS COLEMAR" = 0\n\n[CURSO]\n"FISICA" = 1\n')
+    (old / "notes.toml").write_text('[CAMPUS]\n"CAMPUS COLEMAR" = 0\n')
+    (old / "202502.toml").write_text('title = "x"\n')
+    prefs = tmp_path / "prefs"
+    prefs.mkdir()
+    (prefs / "202602.toml").write_text('[CAMPUS]\n"CAMPUS COLEMAR" = -1\n')
+    (old / "copy.toml").write_text('[CAMPUS]\n"CAMPUS COLEMAR" = 1\n"CAMPUS SAMAMBAIA" = 1\n')
+
+    r = import_prefs(old / "202501.toml", prefs)
+    assert r.action == "created" and (prefs / "202501.toml").read_text() == (old / "202501.toml").read_text()
+    assert import_prefs(old / "notes.toml", prefs).action == "skipped"
+    assert import_prefs(old / "202502.toml", prefs).action == "skipped"
+    r = import_prefs(old / "copy.toml", prefs, term="202602")
+    assert (r.action, r.added, r.differing) == ("merged", 1, 1)
+    p = Prefs.load(prefs / "202602.toml")
+    assert p.weight("CAMPUS", "CAMPUS COLEMAR") == -1 and p.weight("CAMPUS", "CAMPUS SAMAMBAIA") == 1
+    r = import_prefs(old / "copy.toml", prefs, term="202602", replace=True)
+    assert r.action == "replaced" and (prefs / "202602.toml.bak").exists()
+    assert Prefs.load(prefs / "202602.toml").weight("CAMPUS", "CAMPUS COLEMAR") == 1
