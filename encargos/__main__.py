@@ -39,10 +39,15 @@ def main(argv=None) -> None:
     s.add_argument("-l", "--load", type=int)
 
     s = sub.add_parser("import", help="read offering PDFs into the database")
-    s.add_argument("pdf", nargs="*",
-                   help="files, folders or globs like '~/downloads/*.pdf' or 'pdfs/**/2026*.pdf' "
-                        "(default: every PDF in the PDF folder, see encargos paths)")
+    s.add_argument("pdf", nargs="+",
+                   help="full or relative paths: files, folders or shell globs ('~/x/*.pdf', 'x/**/2026*.pdf')")
     s.add_argument("-t", "--term", help="term, if the PDF title doesn't say (one file only)")
+
+    s = sub.add_parser("import-prefs", help="bring in older preference files (TOML)")
+    s.add_argument("toml", nargs="+", help="full or relative paths: files, folders or shell globs")
+    s.add_argument("-t", "--term", help="term, if the file isn't named like 202501.toml (one file only)")
+    s.add_argument("--replace", action="store_true",
+                   help="overwrite a term's existing file (kept as .toml.bak) instead of merging")
 
     s = sub.add_parser("issues", help="list offerings the importer flagged")
     s.add_argument("-t", "--term")
@@ -74,10 +79,10 @@ def main(argv=None) -> None:
     a = ap.parse_args(argv)
     p = paths(a.data)
     con = db.connect(p)
-    if a.cmd not in ("import", "paths", None, "tui") and not db.terms(con):
+    if a.cmd not in ("import", "import-prefs", "paths", None, "tui") and not db.terms(con):
         for f in sorted(p.pdf_dir.glob("*.pdf")):  # first run: read what's there
             pdfimport.import_pdf(con, p, f)
-    if a.cmd not in ("import", "paths") and db.terms(con):
+    if a.cmd not in ("import", "import-prefs", "paths") and db.terms(con):
         db.rebuild(con, p)  # cheap; picks up names from edited preference files
 
     if a.cmd == "paths":
@@ -89,7 +94,7 @@ def main(argv=None) -> None:
         EncargosApp(p, getattr(a, "term", None), getattr(a, "load", None)).run()
 
     elif a.cmd == "import":
-        pdfs, missing = pdfimport.expand(a.pdf, p.pdf_dir)
+        pdfs, missing = pdfimport.expand(a.pdf)
         for m in missing:
             print(f"No PDF matches {m}", file=sys.stderr)
         if a.term and len(pdfs) > 1:
@@ -100,6 +105,21 @@ def main(argv=None) -> None:
             term, n = pdfimport.import_pdf(con, p, f, a.term)
             flagged = [o for o in db.offerings(con, term) if o.issues]
             print(f"{f.name}: {term}, {n} offerings, {len(flagged)} flagged")
+
+    elif a.cmd == "import-prefs":
+        from .prefs import describe_import, import_prefs
+        files, missing = pdfimport.expand(a.toml, suffix=".toml")
+        for m in missing:
+            print(f"No TOML file matches {m}", file=sys.stderr)
+        if a.term and len(files) > 1:
+            sys.exit("-t/--term only works with a single file.")
+        results = [import_prefs(f, p.prefs_dir, a.term, a.replace) for f in files]
+        for r in results:
+            print(describe_import(r))
+        if any(r.action != "skipped" for r in results) and db.terms(con):
+            db.rebuild(con, p)
+        if not files or all(r.action == "skipped" for r in results):
+            sys.exit(1)
 
     elif a.cmd == "issues":
         term = _term(con, a.term)

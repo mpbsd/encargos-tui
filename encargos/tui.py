@@ -81,7 +81,7 @@ class PathSuggester(Suggester):
 
 
 class ImportScreen(ModalScreen[str | None]):
-    """Ask which PDFs to import: a path, a folder or a shell glob."""
+    """Ask which files to import: a path, a folder or a shell glob."""
 
     BINDINGS = [Binding("escape", "cancel", "Cancel")]
     CSS = """
@@ -91,32 +91,34 @@ class ImportScreen(ModalScreen[str | None]):
     #matches { color: $text-muted; height: auto; max-height: 8; }
     """
 
-    def __init__(self, initial: str):
+    def __init__(self, title: str = "Import PDFs", suffix: str = ".pdf"):
         super().__init__()
-        self.initial = initial
+        self.title_text, self.suffix = title, suffix
 
     def compose(self) -> ComposeResult:
         with Vertical(id="box"):
-            yield Label("[b]Import PDFs[/b]  a file, folder or shell glob, e.g. ~/downloads/*.pdf")
-            yield Input(value=self.initial, id="pattern", suggester=PathSuggester())
+            yield Label(f"[b]{self.title_text}[/b]  type the path: a file, a folder or a shell glob")
+            yield Input(placeholder=f"path; ~, *, ?, [..] and ** work (e.g. ~/somewhere/*{self.suffix})",
+                        id="pattern", suggester=PathSuggester())
             yield Static("", id="matches")
             yield Label("[dim]enter import · → complete path · esc cancel[/]")
 
     def on_mount(self) -> None:
-        self._preview(self.initial)
+        self._preview("")
 
     @on(Input.Changed, "#pattern")
     def _changed(self, ev: Input.Changed) -> None:
         self._preview(ev.value)
 
     def _preview(self, value: str) -> None:
-        pdfs, _ = pdfimport.expand([value]) if value.strip() else ([], [])
+        files, _ = pdfimport.expand([value], suffix=self.suffix) if value.strip() else ([], [])
         w = self.query_one("#matches", Static)
-        if not pdfs:
-            w.update("[yellow]No PDF matches yet.[/]")
+        kind = self.suffix.lstrip(".").upper()
+        if not files:
+            w.update(f"[yellow]No {kind} file matches yet.[/]" if value.strip() else "")
             return
-        names = ", ".join(p.name for p in pdfs[:12]) + (" …" if len(pdfs) > 12 else "")
-        w.update(f"{len(pdfs)} PDF{'s' if len(pdfs) != 1 else ''}: {names}")
+        names = ", ".join(p.name for p in files[:12]) + (" …" if len(files) > 12 else "")
+        w.update(f"{len(files)} {kind} file{'s' if len(files) != 1 else ''}: {names}")
 
     @on(Input.Submitted, "#pattern")
     def _submit(self, ev: Input.Submitted) -> None:
@@ -150,12 +152,14 @@ class EncargosApp(App):
         Binding("h", "tab(-1)", "Previous tab", show=False),
         Binding("J", "detail(1)", "Scroll details down", show=False),
         Binding("K", "detail(-1)", "Scroll details up", show=False),
+        Binding("w", "edit_weights", "Weights of what's highlighted (vim)", show=False),
         Binding("e", "edit_prefs", "Edit preferences (vim)", show=False),
         Binding("o", "edit_offerings(False)", "Edit offerings (vim)", show=False),
         Binding("O", "edit_offerings(True)", "Fix flagged offerings (vim)", show=False),
         Binding("a", "accept", "Accept flagged row", show=False),
         Binding("f", "edit_fixes", "Edit fixes.toml (vim)", show=False),
         Binding("i", "import_pdfs", "Import PDFs (path or glob)", show=False),
+        Binding("I", "import_prefs", "Import older preference files (path or glob)", show=False),
         Binding("d", "toggle_distinct", "Toggle distinct only", show=False),
         Binding("C", "clear_choices", "Clear all choices for this term", show=False),
         Binding("plus,equals_sign", "load(1)", "Weekly hours +1", show=False),
@@ -400,6 +404,50 @@ class EncargosApp(App):
         db.rebuild(self.con, self.paths)  # names in the preferences count as known
         self.refresh_all()
 
+    def _ensure_prefs(self) -> bool:
+        path = self.paths.prefs(self.term)
+        if path.is_file():
+            return True
+        base = self._previous_prefs()
+        seed(path, base, db.offerings(self.con, self.term))
+        self.notify(f"Created {path.name}" + (f" from {base.name}" if base else ""))
+        return True
+
+    def _highlighted_items(self):
+        """(kind, name) pairs for what the cursor is on, and a short description."""
+        def of(o):
+            return [("CAMPUS", o.campus), ("CURSO", o.course),
+                    ("DISCIPLINA", o.discipline), ("HORARIO", o.schedule)]
+        tab = self.query_one(TabbedContent).active
+        if tab in ("tab-rank", "tab-chosen"):
+            c, _ = self._combo_under_cursor()
+            if c is None:
+                return [], ""
+            return [i for o in c.classes for i in of(o)], "the highlighted combination"
+        if tab == "tab-offers":
+            t = self.query_one("#offers", DataTable)
+            if not t.row_count:
+                return [], ""
+            pos = t.coordinate_to_cell_key(t.cursor_coordinate).row_key.value
+            o = next((x for x in db.offerings(self.con, self.term) if x.pos == pos), None)
+            return (of(o), f"{o.label()} ({o.pos})") if o else ([], "")
+        un = self.prefs.unrated(db.offerings(self.con, self.term)) if self.prefs else {}
+        return [(k, n) for k, ns in un.items() for n in ns], "every unrated name this term"
+
+    def action_edit_weights(self) -> None:
+        """Edit just the weights behind the highlighted row, in vim."""
+        self._ensure_prefs()
+        self.prefs = Prefs.load(self.paths.prefs(self.term))
+        items, what = self._highlighted_items()
+        if not items:
+            self.notify("Nothing to weigh here: highlight a combination or an offering.")
+            return
+        n = self._vim(lambda: editing.edit_weights(self.prefs, items, what))
+        if n:
+            self.notify(f"Saved {n} weight{'s' if n != 1 else ''} to {self.paths.prefs(self.term).name}")
+            db.rebuild(self.con, self.paths)
+            self.refresh_all()
+
     def _previous_prefs(self):
         older = sorted(p for p in self.paths.prefs_dir.glob("*.toml") if p.stem < self.term)
         return older[-1] if older else None
@@ -420,8 +468,7 @@ class EncargosApp(App):
 
     def action_import_pdfs(self) -> None:
         """Ask for a path or glob, then import the PDFs it matches."""
-        last = db.get_setting(self.con, "import_pattern") or str(self.paths.pdf_dir / "*.pdf")
-        self.push_screen(ImportScreen(last), self._import_pattern)
+        self.push_screen(ImportScreen(), self._import_pattern)
 
     def _import_pattern(self, pattern: str | None) -> None:
         if not pattern:
@@ -430,8 +477,29 @@ class EncargosApp(App):
         if not pdfs:
             self.notify(f"No PDF matches {pattern}", severity="warning")
             return
-        db.set_setting(self.con, "import_pattern", pattern)
         self._import(pdfs)
+
+    def action_import_prefs(self) -> None:
+        """Bring in older <term>.toml preference files."""
+        self.push_screen(ImportScreen("Import preference files", ".toml"),
+                         self._import_prefs_pattern)
+
+    def _import_prefs_pattern(self, pattern: str | None) -> None:
+        from .prefs import describe_import, import_prefs
+        if not pattern:
+            return
+        files, _ = pdfimport.expand([pattern], suffix=".toml")
+        if not files:
+            self.notify(f"No TOML file matches {pattern}", severity="warning")
+            return
+        results = [import_prefs(f, self.paths.prefs_dir) for f in files]
+        bad = any(r.action == "skipped" for r in results)
+        self.notify("\n".join(describe_import(r) for r in results),
+                    title="Preferences", severity="warning" if bad else "information",
+                    timeout=15)
+        if any(r.action != "skipped" for r in results):
+            db.rebuild(self.con, self.paths)
+            self.refresh_all()
 
     def _import(self, pdfs) -> None:
         done = []

@@ -71,11 +71,12 @@ def import_pdf(con, p: Paths, path: Path, term: str | None = None) -> tuple[str,
     return term, len(cells)
 
 
-def expand(patterns, default_dir: Path | None = None) -> tuple[list[Path], list[str]]:
-    """Turn paths, folders and shell globs into PDF files.
+def expand(patterns, default_dir: Path | None = None,
+           suffix: str = ".pdf") -> tuple[list[Path], list[str]]:
+    """Turn paths, folders and shell globs into files ending in `suffix`.
 
     Accepts '~', $VARS, '*', '?', '[..]' and '**' (any depth). A folder means
-    every PDF in it. Returns (pdfs, patterns that matched nothing).
+    every such file in it. Returns (files, patterns that matched nothing).
     """
     found: dict[Path, None] = {}
     missing = []
@@ -87,14 +88,15 @@ def expand(patterns, default_dir: Path | None = None) -> tuple[list[Path], list[
             [Path(pat)] if Path(pat).exists() else [])
         n = 0
         for h in sorted(hits):
-            files = sorted(h.glob("*.pdf")) + sorted(h.glob("*.PDF")) if h.is_dir() else [h]
+            files = sorted(x for x in h.iterdir() if x.suffix.lower() == suffix) \
+                if h.is_dir() else [h]
             for f in files:
-                if f.is_file() and f.suffix.lower() == ".pdf":
+                if f.is_file() and f.suffix.lower() == suffix:
                     found[f.resolve()] = None
                     n += 1
         if not n:
             missing.append(pat)
     if not patterns and default_dir is not None:
-        for f in sorted(default_dir.glob("*.pdf")):
+        for f in sorted(default_dir.glob(f"*{suffix}")):
             found[f.resolve()] = None
     return list(found), missing

@@ -18,6 +18,7 @@ when you see it. Optional sections:
 
 from __future__ import annotations
 
+import re
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -131,3 +132,109 @@ def seed(path_out: Path, base: Path | None, offerings) -> dict[str, list[str]]:
     path_out.write_text(render(tables, {k: set(v) for k, v in added.items()},
                                bonus, options), encoding="utf-8")
     return added
+
+
+_LINE = re.compile(r'^(\s*"([^"]*)"\s*=)(\s*-?\d+)(.*)$')
+
+
+def update_weights(path: Path, changes: dict[str, dict[str, int]]) -> None:
+    """Set weights in a preference file, keeping its layout and comments.
+
+    Existing keys get the new value in place; new keys are added at the end of
+    their section (the section is created if missing).
+    """
+    lines = path.read_text(encoding="utf-8").splitlines()
+    for kind, items in changes.items():
+        if not items:
+            continue
+        todo = {_k(kind, n): (n, w) for n, w in items.items()}
+        start = next((i for i, l in enumerate(lines) if l.strip() == f"[{kind}]"), None)
+        if start is None:
+            lines += ["", f"[{kind}]"]
+            start = len(lines) - 1
+        end = next((i for i in range(start + 1, len(lines)) if lines[i].lstrip().startswith("[")),
+                   len(lines))
+        for i in range(start + 1, end):
+            m = _LINE.match(lines[i])
+            if m and _k(kind, m[2]) in todo:
+                _, w = todo.pop(_k(kind, m[2]))
+                lines[i] = f"{m[1]}{' ' + str(w):>{len(m[3])}}{m[4]}"
+        if todo:
+            at = end
+            while at > start + 1 and not lines[at - 1].strip():
+                at -= 1
+            lines[at:at] = [f'"{n}" = {w}' for n, w in todo.values()]
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+@dataclass
+class PrefsImport:
+    source: Path
+    term: str | None
+    action: str              # "created", "merged", "replaced", "skipped"
+    added: int = 0           # names added to an existing file
+    differing: int = 0       # names whose weight differs and was kept
+    error: str = ""
+
+
+def import_prefs(src: Path, prefs_dir: Path, term: str | None = None,
+                 replace: bool = False) -> PrefsImport:
+    """Bring an older preference file in as <term>.toml.
+
+    The term comes from the file name (202501.toml) unless given. A new term
+    gets a copy of the file as it is. If the term already has a file, names it
+    lacks are added and its own weights are kept, unless replace=True (the old
+    file is then saved as <term>.toml.bak).
+    """
+    import shutil
+    from .config import valid_term
+    term = term or src.stem
+    if not valid_term(term):
+        return PrefsImport(src, None, "skipped", error=f"can't tell the term from '{src.name}'"
+                           " (name it like 202501.toml)")
+    try:
+        data = tomllib.loads(src.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
+        return PrefsImport(src, term, "skipped", error=f"not a readable TOML file ({exc})")
+    tables = {k: v for k, v in data.items() if k in KINDS and isinstance(v, dict)}
+    if not tables:
+        return PrefsImport(src, term, "skipped",
+                           error="no [CAMPUS], [CURSO], [DISCIPLINA] or [HORARIO] section")
+    bad = [f"{k}.{n}" for k, v in tables.items() for n, w in v.items()
+           if not isinstance(w, int) or isinstance(w, bool)]
+    if bad:
+        return PrefsImport(src, term, "skipped", error=f"weights must be whole numbers: {bad[0]}")
+    dest = prefs_dir / f"{term}.toml"
+    if dest.exists() and src.resolve() == dest.resolve():
+        return PrefsImport(src, term, "skipped", error="already the term's preference file")
+    if not dest.exists():
+        shutil.copyfile(src, dest)
+        return PrefsImport(src, term, "created")
+    if replace:
+        shutil.copyfile(dest, dest.with_suffix(".toml.bak"))
+        shutil.copyfile(src, dest)
+        return PrefsImport(src, term, "replaced")
+    have = Prefs.load(dest)
+    missing: dict[str, dict[str, int]] = {}
+    differing = 0
+    for kind, items in tables.items():
+        for name, w in items.items():
+            cur = have.weight(kind, name)
+            if cur is None:
+                missing.setdefault(kind, {})[name] = w
+            elif cur != w:
+                differing += 1
+    if missing:
+        update_weights(dest, missing)
+    return PrefsImport(src, term, "merged", sum(len(v) for v in missing.values()), differing)
+
+
+def describe_import(r: PrefsImport) -> str:
+    if r.action == "skipped":
+        return f"{r.source.name}: skipped, {r.error}"
+    if r.action == "merged":
+        txt = f"{r.source.name} -> {r.term}.toml: added {r.added} names"
+        if r.differing:
+            txt += f", kept your current weight for {r.differing} that differ"
+        return txt
+    return f"{r.source.name} -> {r.term}.toml: {r.action}"

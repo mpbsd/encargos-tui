@@ -227,3 +227,82 @@ def edit_settings(values: dict, terms, loads) -> dict | None:
             error = str(exc)
             body = "\n".join(l for l in new.splitlines() if not l.startswith("# ERROR"))
             text = f"# ERROR: {error}\n" + body + "\n"
+
+
+WEIGHTS_HELP = """\
+# Weights for {what}.
+# Change the numbers, save and quit (:wq); :cq cancels.
+# Names marked '# unrated' count 0 now; saving gives them the weight you leave.
+# A line you delete is left as it is in {file}.
+"""
+
+
+def _weights_text(prefs, items, what: str) -> str:
+    out = [WEIGHTS_HELP.format(what=what, file=prefs.path.name)]
+    for kind in ("CAMPUS", "CURSO", "DISCIPLINA", "HORARIO"):
+        names = [n for k, n in items if k == kind]
+        if not names:
+            continue
+        out.append(f"[{kind}]")
+        width = max(len(n) for n in names) + 2
+        for n in names:
+            w = prefs.weight(kind, n)
+            line = f'{chr(34) + n + chr(34):<{width}} = {0 if w is None else w:>2}'
+            out.append(line + ("  # unrated" if w is None else ""))
+        out.append("")
+    return "\n".join(out)
+
+
+def parse_weights(text: str) -> dict[str, dict[str, int]]:
+    try:
+        data = tomllib.loads(text)
+    except tomllib.TOMLDecodeError as exc:
+        raise ValueError(f"not valid TOML ({exc})") from None
+    out = {}
+    for kind, items in data.items():
+        if kind not in ("CAMPUS", "CURSO", "DISCIPLINA", "HORARIO") or not isinstance(items, dict):
+            raise ValueError(f"unknown section [{kind}]")
+        for name, w in items.items():
+            if not isinstance(w, int) or isinstance(w, bool):
+                raise ValueError(f'"{name}" must be a whole number, got {w!r}')
+        out[kind] = items
+    return out
+
+
+def edit_weights(prefs, items, what: str) -> int:
+    """Edit the weights of `items` [(kind, name)] in vim. Returns how many were saved."""
+    from .prefs import update_weights
+    seen, uniq = set(), []
+    for kind, name in items:
+        if name and (kind, name) not in seen:
+            seen.add((kind, name))
+            uniq.append((kind, name))
+    if not uniq:
+        return 0
+    text = _weights_text(prefs, uniq, what)
+    while True:
+        with tempfile.NamedTemporaryFile("w", suffix="-weights.toml", delete=False,
+                                         encoding="utf-8") as f:
+            f.write(text)
+            tmp = Path(f.name)
+        try:
+            status = run_editor(tmp)
+            new = tmp.read_text(encoding="utf-8")
+        finally:
+            tmp.unlink(missing_ok=True)
+        if status:
+            return 0
+        try:
+            edited = parse_weights(new)
+            break
+        except ValueError as exc:
+            body = "\n".join(l for l in new.splitlines() if not l.startswith("# ERROR"))
+            text = f"# ERROR: {exc}\n" + body + "\n"
+    changes: dict[str, dict[str, int]] = {}
+    for kind, names in edited.items():
+        for name, w in names.items():
+            if prefs.weight(kind, name) != w:  # changed, or newly rated
+                changes.setdefault(kind, {})[name] = w
+    if changes:
+        update_weights(prefs.path, changes)
+    return sum(len(v) for v in changes.values())
