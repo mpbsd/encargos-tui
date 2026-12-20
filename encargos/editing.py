@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import subprocess
 import tempfile
+import tomllib
 from pathlib import Path
 
 from . import db
@@ -167,3 +168,62 @@ def accept(con, p: Paths, term: str, positions) -> int:
     add_known_names(p.fixes, names)
     db.rebuild(con, p)
     return n
+
+
+SETTINGS_HELP = """\
+# Settings. Change a value, save and quit (:wq). Quit with :cq to cancel.
+#
+# term:     YYYYSS, e.g. 202701. Terms with data: {terms}
+# load:     weekly hours, {lo} to {hi}
+# distinct: true hides combinations that share a class with a better one
+"""
+
+
+def _settings_text(values: dict, terms, loads) -> str:
+    return SETTINGS_HELP.format(terms=", ".join(terms) or "none yet",
+                                       lo=loads[0], hi=loads[-1]) + (
+        f'\nterm     = "{values["term"]}"\n'
+        f'load     = {values["load"]}\n'
+        f'distinct = {"true" if values["distinct"] else "false"}\n')
+
+
+def parse_settings(text: str, loads) -> dict:
+    """Validate the settings file; raises ValueError with a readable message."""
+    from .config import valid_term
+    try:
+        data = tomllib.loads(text)
+    except tomllib.TOMLDecodeError as exc:
+        raise ValueError(f"not valid TOML ({exc})") from None
+    term = str(data.get("term", "")).strip()
+    if not valid_term(term):
+        raise ValueError(f"term must look like 202701, got {term!r}")
+    load = data.get("load")
+    if not isinstance(load, int) or isinstance(load, bool) or not loads[0] <= load <= loads[-1]:
+        raise ValueError(f"load must be a whole number from {loads[0]} to {loads[-1]}, got {load!r}")
+    distinct = data.get("distinct", True)
+    if not isinstance(distinct, bool):
+        raise ValueError(f"distinct must be true or false, got {distinct!r}")
+    return {"term": term, "load": load, "distinct": distinct}
+
+
+def edit_settings(values: dict, terms, loads) -> dict | None:
+    """Open the settings in vim until they are valid. None if cancelled."""
+    text = _settings_text(values, terms, loads)
+    while True:
+        with tempfile.NamedTemporaryFile("w", suffix="-settings.toml", delete=False,
+                                         encoding="utf-8") as f:
+            f.write(text)
+            tmp = Path(f.name)
+        try:
+            status = run_editor(tmp)
+            new = tmp.read_text(encoding="utf-8")
+        finally:
+            tmp.unlink(missing_ok=True)
+        if status:  # :cq
+            return None
+        try:
+            return parse_settings(new, loads)
+        except ValueError as exc:
+            error = str(exc)
+            body = "\n".join(l for l in new.splitlines() if not l.startswith("# ERROR"))
+            text = f"# ERROR: {error}\n" + body + "\n"

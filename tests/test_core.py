@@ -245,3 +245,26 @@ def test_expand_globs(tmp_path, monkeypatch):
     assert [p.name for p in pdfs] == ["202601.pdf"] and missing == [str(tmp_path / "nothing*.pdf")]
     pdfs, _ = pdfimport.expand([], tmp_path / "a")
     assert [p.name for p in pdfs] == ["202601.pdf"]
+
+
+def test_settings_editor(monkeypatch):
+    import encargos.editing as ed
+    loads = list(range(2, 25))
+    seen = []
+
+    def fake(path):
+        text = path.read_text()
+        seen.append(text)
+        if len(seen) == 1:  # first try: a mistake
+            path.write_text(text.replace("load     = 12", "load     = 99"))
+        else:               # second try: fix it and change the term
+            path.write_text(text.replace("load     = 99", "load     = 10")
+                            .replace('"202602"', '"202501"').replace("true", "false"))
+        return 0
+
+    monkeypatch.setattr(ed, "run_editor", fake)
+    new = ed.edit_settings({"term": "202602", "load": 12, "distinct": True}, ["202501", "202602"], loads)
+    assert new == {"term": "202501", "load": 10, "distinct": False}
+    assert seen[1].startswith("# ERROR: load must be")
+    monkeypatch.setattr(ed, "run_editor", lambda path: 1)  # :cq
+    assert ed.edit_settings({"term": "202602", "load": 12, "distinct": True}, [], loads) is None

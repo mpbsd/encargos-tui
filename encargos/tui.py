@@ -10,11 +10,11 @@ from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import ModalScreen
 from textual.suggester import Suggester
-from textual.widgets import (DataTable, Footer, Header, Input, Label, Select, Static, Switch,
+from textual.widgets import (DataTable, Footer, Header, Input, Label, Static,
                              TabbedContent, TabPane)
 
 from . import choices, db, editing, pdfimport, schedule
-from .config import Paths, current_term, next_term, theme
+from .config import Paths, current_term, next_term, theme, valid_term
 from .prefs import Prefs, seed
 from .rank import Combo, distinct, rank
 
@@ -132,11 +132,6 @@ TABS = ["tab-rank", "tab-chosen", "tab-offers", "tab-unrated"]
 class EncargosApp(App):
     TITLE = "Encargos"
     CSS = """
-    #bar { height: 3; padding: 0 1; }
-    #bar Label { padding: 1 1 0 2; }
-    #bar Select { width: 18; }
-    #term { width: 16; }
-    #status { width: 1fr; padding: 1 2 0 2; color: $text-muted; }
     TabbedContent { height: 1fr; }
     TabPane { height: 1fr; padding: 0; }
     TabPane > Horizontal { height: 1fr; }
@@ -144,12 +139,13 @@ class EncargosApp(App):
     #detail { width: 2fr; border-left: solid $primary; padding: 0 1; }
     #unrated { padding: 1 2; }
     """
-    # Only a few keys show in the footer; ^p > Keys lists them all.
+    # The footer shows only "?"; ? lists every key.
     BINDINGS = [
-        Binding("space,m", "choose", "Choose"),
-        Binding("x", "export", "Export CSV"),
-        Binding("q", "quit", "Quit"),
-        Binding("question_mark", "toggle_keys", "Show / hide all keys", show=False),
+        Binding("question_mark", "toggle_keys", "Keys"),
+        Binding("space,m", "choose", "Choose", show=False),
+        Binding("x", "export", "Export CSV", show=False),
+        Binding("q", "quit", "Quit", show=False),
+        Binding("s", "edit_settings", "Settings: term, weekly hours, distinct (vim)", show=False),
         Binding("l", "tab(1)", "Next tab", show=False),
         Binding("h", "tab(-1)", "Previous tab", show=False),
         Binding("J", "detail(1)", "Scroll details down", show=False),
@@ -173,8 +169,13 @@ class EncargosApp(App):
         super().__init__()
         self.paths = paths
         self.con = db.connect(paths)
-        self.term = term or self._default_term()
-        self.load_hours = load
+        saved_term = db.get_setting(self.con, "term")
+        self.term = term or (saved_term if saved_term and valid_term(saved_term) else None) \
+            or self._default_term()
+        saved_load = db.get_setting(self.con, "load")
+        self.load_hours = load or (int(saved_load) if saved_load and not term else None)
+        self.distinct = db.get_setting(self.con, "distinct", "1") == "1"
+        self._msgs: list[str] = []
         self.combos: list[Combo] = []
         self.shown: list[Combo] = []
         self.prefs: Prefs | None = None
@@ -182,15 +183,6 @@ class EncargosApp(App):
     # ---------- layout ----------
     def compose(self) -> ComposeResult:
         yield Header()
-        with Horizontal(id="bar"):
-            yield Label("Term")
-            yield Select([], id="term", allow_blank=True)
-            yield Label("Weekly hours")
-            yield Select([(f"{h}h", h) for h in LOADS], id="load", allow_blank=False,
-                         value=self.load_hours or 12)
-            yield Label("Distinct only")
-            yield Switch(value=True, id="distinct")
-            yield Static("", id="status")
         with TabbedContent(initial="tab-rank"):
             with TabPane("Ranking", id="tab-rank"):
                 with Horizontal():
@@ -204,7 +196,7 @@ class EncargosApp(App):
             with TabPane("Unrated", id="tab-unrated"):
                 with VerticalScroll():
                     yield Static("", id="unrated")
-        yield Footer()
+        yield Footer(show_command_palette=False)
 
     def on_mount(self) -> None:
         wanted = theme()
@@ -223,7 +215,6 @@ class EncargosApp(App):
             self._import(sorted(self.paths.pdf_dir.glob("*.pdf")))
         else:
             db.rebuild(self.con, self.paths)
-        self._fill_terms()
         self.refresh_all()
         self.query_one("#combos", DataTable).focus()
 
@@ -238,14 +229,6 @@ class EncargosApp(App):
         if nxt in ts:
             return nxt
         return ts[-1] if ts else current_term()
-
-    def _fill_terms(self) -> None:
-        sel = self.query_one("#term", Select)
-        ts = self._known_terms()
-        if self.term not in ts:
-            ts.append(self.term)
-        sel.set_options([(f"{t[:4]}-{int(t[4:])}", t) for t in sorted(ts)])
-        sel.value = self.term
 
     def refresh_all(self) -> None:
         self.prefs = None
@@ -263,7 +246,7 @@ class EncargosApp(App):
             msg.append("No offerings for this term: press [b]i[/] to import its PDF")
         if self.load_hours is None:
             self.load_hours = (self.prefs.options.get("LOAD", 12) if self.prefs else 12)
-            self.query_one("#load", Select).value = self.load_hours
+        self._save_session()
 
         self.combos = []
         if self.prefs and offs:
@@ -271,11 +254,8 @@ class EncargosApp(App):
             self.combos = r.combos
             if r.truncated:
                 msg.append("[yellow]Too many combinations; showing the first ones found[/]")
-        flagged = sum(1 for o in offs if o.flagged)
-        if flagged:
-            msg.append(f"[yellow]{flagged} flagged offerings[/] (O to fix)")
+        self.flagged = sum(1 for o in offs if o.flagged)
         self._msgs = msg
-        self.sub_title = f"{self.term[:4]}-{int(self.term[4:])} · {self.load_hours}h/week"
         self._fill_combos()
         self._fill_chosen()
         self._fill_offers(offs)
@@ -285,11 +265,20 @@ class EncargosApp(App):
     def target(self) -> int:
         return self.prefs.options.get("CHOICES", 8) if self.prefs else 8
 
+    def _save_session(self) -> None:
+        db.set_setting(self.con, "term", self.term)
+        db.set_setting(self.con, "load", str(self.load_hours))
+        db.set_setting(self.con, "distinct", "1" if self.distinct else "0")
+
     def _update_status(self) -> None:
+        """Everything the old top bar showed now fits in the header's one line."""
         n = len(choices.chosen(self.con, self.term))
-        style = "green" if n >= self.target else "cyan"
-        parts = [f"[{style}]Chosen {n} of {self.target}[/]", *self._msgs]
-        self.query_one("#status", Static).update("   ".join(parts))
+        parts = [f"{self.term[:4]}-{int(self.term[4:])}", f"{self.load_hours}h/week",
+                 "distinct" if self.distinct else "all combinations",
+                 f"chosen {n}/{self.target}"]
+        if getattr(self, "flagged", 0):
+            parts.append(f"{self.flagged} flagged")
+        self.sub_title = " · ".join(parts)
 
     def _fill_chosen(self) -> None:
         t = self.query_one("#chosen", DataTable)
@@ -313,7 +302,7 @@ class EncargosApp(App):
     def _fill_combos(self) -> None:
         t = self.query_one("#combos", DataTable)
         t.clear()
-        only_distinct = self.query_one("#distinct", Switch).value
+        only_distinct = self.distinct
         self.shown = distinct(self.combos) if only_distinct else self.combos[:MAX_ROWS]
         picked = choices.chosen(self.con, self.term)
         for i, c in enumerate(self.shown, 1):
@@ -323,7 +312,7 @@ class EncargosApp(App):
                       key=str(i), height=len(c.classes))
         if not self.shown:
             self.query_one("#detail-body", Static).update(
-                "No combination fits this load." if self.prefs else "")
+                "\n\n".join(self._msgs) or "No combination fits this load.")
         else:
             t.move_cursor(row=0)
             self._show_detail(0)
@@ -386,23 +375,6 @@ class EncargosApp(App):
     @on(DataTable.RowHighlighted, "#combos")
     def _row(self, ev: DataTable.RowHighlighted) -> None:
         self._show_detail(ev.cursor_row)
-
-    @on(Select.Changed, "#term")
-    def _term(self, ev: Select.Changed) -> None:
-        if isinstance(ev.value, str) and ev.value != self.term:
-            self.term = ev.value
-            self.load_hours = None
-            self.refresh_all()
-
-    @on(Select.Changed, "#load")
-    def _load(self, ev: Select.Changed) -> None:
-        if isinstance(ev.value, int) and ev.value != self.load_hours:
-            self.load_hours = ev.value
-            self.refresh_all()
-
-    @on(Switch.Changed, "#distinct")
-    def _distinct(self, _ev) -> None:
-        self._fill_combos()
 
     # ---------- actions ----------
     def _vim(self, fn):
@@ -472,7 +444,6 @@ class EncargosApp(App):
         if done:
             self.notify("Imported " + ", ".join(done))
         if self.is_mounted:
-            self._fill_terms()
             self.refresh_all()
 
     def action_accept(self) -> None:
@@ -574,16 +545,33 @@ class EncargosApp(App):
         ts = self._known_terms()
         if self.term in ts:
             i = min(max(ts.index(self.term) + step, 0), len(ts) - 1)
-            self.query_one("#term", Select).value = ts[i]
+            if ts[i] != self.term:
+                self.term, self.load_hours = ts[i], None
+                self.refresh_all()
 
     def action_toggle_distinct(self) -> None:
-        sw = self.query_one("#distinct", Switch)
-        sw.value = not sw.value
+        self.distinct = not self.distinct
+        self._save_session()
+        self._fill_combos()
+        self._update_status()
 
     def action_load(self, step: int) -> None:
-        sel = self.query_one("#load", Select)
         new = min(max(LOADS[0], (self.load_hours or 12) + step), LOADS[-1])
-        sel.value = new
+        if new != self.load_hours:
+            self.load_hours = new
+            self.refresh_all()
+
+    def action_edit_settings(self) -> None:
+        """Term, weekly hours and distinct-only, edited in vim."""
+        current = {"term": self.term, "load": self.load_hours, "distinct": self.distinct}
+        new = self._vim(lambda: editing.edit_settings(current, self._known_terms(), LOADS))
+        if not new or new == current:
+            return
+        term_changed = new["term"] != self.term
+        self.term, self.load_hours, self.distinct = new["term"], new["load"], new["distinct"]
+        if term_changed and new["load"] == current["load"]:
+            self.load_hours = None  # take the new term's LOAD option
+        self.refresh_all()
 
     def action_refresh_all(self) -> None:
         self.refresh_all()
