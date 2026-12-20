@@ -134,6 +134,7 @@ TABS = ["tab-rank", "tab-chosen", "tab-offers", "tab-unrated"]
 class EncargosApp(App):
     TITLE = "Encargos"
     CSS = """
+    Footer FooterKey { dock: right; }   /* the lone "? Keys" sits bottom right */
     TabbedContent { height: 1fr; }
     TabPane { height: 1fr; padding: 0; }
     TabPane > Horizontal { height: 1fr; }
