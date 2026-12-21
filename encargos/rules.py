@@ -1,5 +1,8 @@
 """[[RULE]] tables: points added when a combination meets every condition given.
 
+They live in rules.toml (every term; R in the app) and, for one term only,
+in that term's preference file.
+
     [[RULE]]
     name   = "late night, early morning"
     night_then_morning = true
@@ -122,3 +125,91 @@ def _check(k: str, v, when: dict, ctx: Context) -> bool:
                 worst = max(worst, used[-1] - used[0] + 1 - len(used))
         return worst >= v
     raise RuleError(k)
+
+
+def check_sections(data: dict, allowed: tuple[str, ...], where: str) -> None:
+    """Unknown or wrongly-cased sections are an error, never silently ignored."""
+    for k in data:
+        if k in allowed:
+            continue
+        hint = next((a for a in allowed if a.lower() == k.lower()), None)
+        if hint:
+            raise RuleError(f"{where}: write [{k}] in capitals: "
+                            + (f"[[{hint}]]" if hint in ("RULE", "REQUIRE") else f"[{hint}]"))
+        raise RuleError(f"{where}: unknown section or key {k!r}; this file takes "
+                        + ", ".join(allowed))
+
+
+def load_rules_file(path) -> tuple[list[Rule], list[dict] | None]:
+    """rules.toml -> (rules, raw [[REQUIRE]] tables or None if absent)."""
+    import tomllib
+    from pathlib import Path
+    path = Path(path)
+    if not path.is_file():
+        return [], None
+    try:
+        data = tomllib.loads(path.read_text(encoding="utf-8"))
+    except tomllib.TOMLDecodeError as exc:
+        raise RuleError(f"{path.name}: not valid TOML ({exc})") from None
+    check_sections(data, ("RULE", "REQUIRE"), path.name)
+    rules = [Rule.from_toml(d, i) for i, d in enumerate(data.get("RULE", []), 1)]
+    return rules, data.get("REQUIRE")
+
+
+def _conds(when: dict) -> str:
+    out = []
+    for k, v in when.items():
+        if k in ("late_from", "early_until"):
+            continue
+        if k == "night_then_morning":
+            late, early = when.get("late_from", 1), when.get("early_until", 2)
+            txt = (f"night class (slot {late}+), then a morning class in slots 1-{early} "
+                   "the next day")
+            out.append(txt if v else f"no {txt}")
+        elif isinstance(v, bool):
+            out.append(k.replace("_", " ") if v else f"not {k.replace('_', ' ')}")
+        elif k == "shifts":
+            out.append("classes in " + " and ".join(v))
+        else:
+            out.append(f"{k.replace('_', ' ')} >= {v}")
+    return ", ".join(out)
+
+
+def describe(prefs, load: int | None = None) -> list[str]:
+    """Every rule in effect for a term, with where each comes from (plain text).
+
+    `same_day` with shifts reads "classes in M and N, same day"."""
+    from .prefs import DEFAULT_BONUS, DEFAULT_OPTIONS
+    src = lambda t, k: (prefs.path.name if f"{t}.{k}" in prefs.set_keys  # noqa: E731
+                        else "default")
+    out = [f"Rules in effect for {prefs.path.stem if prefs.path else '?'}", ""]
+    out.append("Class filter  [OPTIONS]")
+    ms = prefs.options.get("MIN_CLASS_SCORE", 1)
+    out.append(f"  a class needs a score of at least {ms} "
+               f"(campus + course + discipline + schedule weights)   ({src('OPTIONS', 'MIN_CLASS_SCORE')})")
+    for k in DEFAULT_OPTIONS:
+        if k != "MIN_CLASS_SCORE":
+            out.append(f"  {k} = {prefs.options.get(k)}   ({src('OPTIONS', k)})")
+    if load is not None:
+        out.append(f"  weekly hours now: {load}")
+    out += ["", "Bonuses  [BONUS]: +value when true, -value when false"]
+    for k in DEFAULT_BONUS:
+        v = prefs.bonus.get(k, 0)
+        what = CONDITIONS[k.lower()][1].split(" (false")[0]
+        state = f"±{v}" if v else "off"
+        out.append(f"  {k.lower().replace('_', ' '):<16} {state:<4} {what}   ({src('BONUS', k)})")
+    out += ["", "Rules  [[RULE]]: points when every condition holds"]
+    if not prefs.rules:
+        out.append("  none (press R to add some to rules.toml)")
+    for rule, where in zip(prefs.rules, prefs.rule_sources or [""] * len(prefs.rules)):
+        conds = _conds(rule.when)
+        pts = f"{rule.points:+d}" + (f", otherwise {rule.otherwise:+d}" if rule.otherwise else "")
+        out.append(f"  {rule.name}: {pts}   when {conds}   ({where})")
+    out += ["", f'"What if I had to" sections  [[REQUIRE]]   ({prefs.groups_from})']
+    if not prefs.groups:
+        out.append("  none")
+    for g in prefs.groups:
+        conds = ", ".join(f"{k} = {getattr(g, k)}" for k in ("shift", "campus", "course", "discipline")
+                          if getattr(g, k))
+        out.append(f"  {g.name}: at least one class with {conds}; its classes skip the minimum score")
+    return out

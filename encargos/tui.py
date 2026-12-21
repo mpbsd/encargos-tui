@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from rich.markup import escape
 from rich.table import Table
 from rich.text import Text
 from textual import on
@@ -79,6 +80,31 @@ class PathSuggester(Suggester):
             return None
         hit = hits[0] + ("/" if os.path.isdir(hits[0]) else "")
         return value + hit[len(expanded):]
+
+
+class RulesScreen(ModalScreen[None]):
+    """Read-only list of every rule in effect: options, bonuses, rules, groups."""
+
+    BINDINGS = [Binding("escape,q,v", "dismiss", "Close"),
+                Binding("j", "scroll(1)", "Down", show=False),
+                Binding("k", "scroll(-1)", "Up", show=False)]
+    CSS = """
+    RulesScreen { align: center middle; }
+    #rules-box { width: 90%; height: auto; max-height: 90%; border: thick $primary; padding: 0 2;
+                 background: $surface; }
+    """
+
+    def __init__(self, lines: list[str]):
+        super().__init__()
+        self.lines = lines
+
+    def compose(self) -> ComposeResult:
+        with VerticalScroll(id="rules-box"):
+            yield Static(Text("\n".join(self.lines)))
+            yield Label("[dim]R edits rules.toml · e edits this term's file · esc closes[/]")
+
+    def action_scroll(self, step: int) -> None:
+        self.query_one("#rules-box", VerticalScroll).scroll_relative(y=step, animate=False)
 
 
 class ImportScreen(ModalScreen[str | None]):
@@ -211,6 +237,10 @@ class EncargosApp(App):
         Binding("O", "edit_offerings(True)", "Fix flagged offerings (vim)", show=False),
         Binding("a", "accept", "Accept flagged row", show=False),
         Binding("f", "edit_fixes", "Edit fixes.toml (vim)", show=False),
+        Binding("v", "view_rules", "View every rule in effect (bonuses, penalties, options)",
+                show=False),
+        Binding("R", "edit_rules", "Edit your rules: bonuses and penalties, every term (vim)",
+                show=False),
         Binding("i", "import_pdfs", "Import PDFs (path or glob)", show=False),
         Binding("I", "import_prefs", "Import older preference files (path or glob)", show=False),
         Binding("d", "toggle_distinct", "Toggle distinct only", show=False),
@@ -304,9 +334,10 @@ class EncargosApp(App):
         msg = []
         if ppath.is_file():
             try:
-                self.prefs = Prefs.load(ppath)
-            except Exception as exc:  # bad TOML: show it, don't crash
-                msg.append(f"[red]Can't read {ppath.name}: {exc}[/]")
+                self.prefs = Prefs.load(ppath, self.paths.rules)
+            except Exception as exc:  # bad TOML or rule: show it, don't crash
+                msg.append(f"[red]Can't read {ppath.name}: {escape(str(exc))}[/]")
+                self.notify(str(exc), severity="error", timeout=10)
         else:
             msg.append(f"No preferences for this term yet: press [b]e[/] to create {ppath.name}")
         if not offs:
@@ -544,7 +575,7 @@ class EncargosApp(App):
     def action_edit_weights(self) -> None:
         """Edit just the weights behind the highlighted row, in vim."""
         self._ensure_prefs()
-        self.prefs = Prefs.load(self.paths.prefs(self.term))
+        self.prefs = Prefs.load(self.paths.prefs(self.term), self.paths.rules)
         items, what = self._highlighted_items()
         if not items:
             self.notify("Nothing to weigh here: highlight a combination or an offering.")
@@ -572,6 +603,19 @@ class EncargosApp(App):
         except Exception as exc:
             self.notify(f"fixes.toml: {exc}", severity="error", timeout=8)
         self.refresh_all()
+
+    def action_view_rules(self) -> None:
+        if not self.prefs:
+            self.notify("No preference file for this term yet: press e to create it.")
+            return
+        from .rules import describe
+        self.push_screen(RulesScreen(describe(self.prefs, self.load_hours)))
+
+    def action_edit_rules(self) -> None:
+        if self._vim(lambda: editing.edit_rules(self.paths.rules)):
+            self.refresh_all()
+            n = len(self.prefs.rules) if self.prefs else 0
+            self.notify(f"Rules saved: {n} on" if self.prefs else "Rules saved")
 
     def action_import_pdfs(self) -> None:
         """Ask for a path or glob, then import the PDFs it matches."""

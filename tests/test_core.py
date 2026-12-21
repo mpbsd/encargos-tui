@@ -405,3 +405,46 @@ points = -2
     f.write_text(text + '[[RULE]]\nname = "bad"\nmoonphase = 3\npoints = 1\n')
     with pytest.raises(RuleError):
         Prefs.load(f)
+
+
+def test_rules_file(tmp_path, monkeypatch):
+    from encargos import config, editing
+    from encargos.rules import RuleError
+    p = config.paths(tmp_path / "home")
+    assert p.rules.is_file() and "[[RULE]]" in p.rules.read_text()  # commented template
+    prefs = tmp_path / "202602.toml"
+    prefs.write_text('[CAMPUS]\n"X" = 1\n')
+    assert Prefs.load(prefs, p.rules).rules == []
+    p.rules.write_text('[[RULE]]\nname = "late"\nnight_then_morning = true\npoints = -3\n')
+    assert [r.name for r in Prefs.load(prefs, p.rules).rules] == ["late"]
+    # wrong case or wrong place: a clear error, never silently ignored
+    p.rules.write_text('[[rule]]\nname = "late"\nnight_then_morning = true\npoints = -3\n')
+    with pytest.raises(RuleError, match=r"capitals: \[\[RULE\]\]"):
+        Prefs.load(prefs, p.rules)
+    prefs.write_text('[CAMPUS]\n"X" = 1\n[[rule]]\nname = "a"\ndays = 4\npoints = -1\n')
+    with pytest.raises(RuleError, match="capitals"):
+        Prefs.load(prefs)
+    with pytest.raises(ValueError, match="rules.toml"):
+        editing.parse_settings('term = "202602"\nload = 12\n[[RULE]]\nname = "a"\n', [8, 16])
+    # the R editor keeps a bad file out: first save is wrong, second is fixed
+    saves = iter(['[[rule]]\nname = "a"\ndays = 4\npoints = -1\n',
+                  '[[RULE]]\nname = "a"\ndays = 4\npoints = -1\n'])
+    seen = []
+
+    def fake_editor(path):
+        seen.append(path.read_text())
+        path.write_text(next(saves))
+        return 0
+    monkeypatch.setattr(editing, "run_editor", fake_editor)
+    assert editing.edit_rules(p.rules)
+    assert seen[1].startswith("# ERROR") and "[[RULE]]" in p.rules.read_text()
+
+
+def test_rules_summary(data, tmp_path):
+    from encargos.rules import describe
+    p, con = data
+    rf = tmp_path / "rules.toml"
+    rf.write_text('[[RULE]]\nname = "late"\nnight_then_morning = true\npoints = -5\n')
+    text = "\n".join(describe(Prefs.load(p.prefs("202602"), rf), 12))
+    assert "late: -5" in text and "(rules.toml)" in text
+    assert "same campus" in text and "(default)" in text and "Evening" in text

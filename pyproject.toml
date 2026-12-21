@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "encargos-tui"
-version = "0.8.0"
+version = "0.8.2"
 description = "Choose which disciplines to teach next term, ranked by your preferences"
 readme = "README.md"
 license = "MIT"
@@ -39,7 +39,7 @@ encargos = "encargos.__main__:main"
 packages = ["encargos"]
 
 [tool.setuptools.package-data]
-encargos = ["fixes_default.toml"]
+encargos = ["fixes_default.toml", "rules_default.toml"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -1,0 +1,40 @@
+# Your rules: bonuses and penalties for every term (R in the app opens this file).
+# A rule adds `points` to a combination when ALL its conditions hold; negative
+# points are a penalty. `otherwise` (default 0) is added when they don't.
+# Save and quit (:wq) to apply; :cq cancels. Mistakes are shown at the top.
+#
+# Conditions (the README has the details):
+#   shifts = ["M", "N"]          has classes in every listed shift (M, T, N)
+#   same_day = true              ...with shifts: on one same day
+#   night_then_morning = true    a night class, then a morning class the next day
+#     early_until = 2            ...morning slots that count as early (default 2)
+#     late_from = 1              ...night slots that count as late (default 1, any)
+#   campus_hops = 1              changes campus within one day at least this often
+#   days = 4                     teaches on at least this many weekdays
+#   classes = 4                  has at least this many classes
+#   gap = 1                      empty slots between classes in one day and shift
+#   same_campus / same_discipline / contiguous / fewest_classes = true or false
+#
+# Remove the # in front of a rule's lines to turn it on:
+
+# [[RULE]]
+# name   = "late night, early morning"
+# night_then_morning = true
+# points = -3
+
+# [[RULE]]
+# name     = "morning and night on the same day"
+# shifts   = ["M", "N"]
+# same_day = true
+# points   = -2
+
+# [[RULE]]
+# name        = "two campuses in a day"
+# campus_hops = 1
+# points      = -2
+
+# "What if I had to" sections in Ranking. Without [[REQUIRE]] here (or in a
+# term's preference file) they are Evening and Aparecida:
+# [[REQUIRE]]
+# name  = "Evening"
+# shift = "N"

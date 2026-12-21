@@ -13,9 +13,9 @@ From a checkout: `pip install -e ".[dev]"`.
 
 ## Where things live
 
-Everything can be moved with an environment variable. `encargos paths` shows
-the current values. To try themes, press `ctrl+p` and pick **Theme**, then put
-the one you like in `ENCARGOS_THEME` (e.g. in `~/.bashrc`).
+Everything can be moved with an environment variable. `encargos paths` shows the
+current values. To try themes, press `ctrl+p` and pick **Theme**, then put the
+one you like in `ENCARGOS_THEME` (e.g. in `~/.bashrc`).
 
 | variable          | what                                                                    | default                                                                        |
 | ----------        | ------                                                                  | ---------                                                                      |
@@ -24,6 +24,7 @@ the one you like in `ENCARGOS_THEME` (e.g. in `~/.bashrc`).
 | `ENCARGOS_PREFS`  | preference files `YYYYSS.toml`                                          | `$ENCARGOS_HOME/prefs`                                                         |
 | `ENCARGOS_PDF`    | offering PDFs `YYYYSS.pdf`                                              | `$ENCARGOS_HOME/pdf`                                                           |
 | `ENCARGOS_FIXES`  | typo fixes                                                              | `$ENCARGOS_HOME/fixes.toml`                                                    |
+| `ENCARGOS_RULES`  | your rules (bonuses, penalties)                                         | `$ENCARGOS_HOME/rules.toml`                                                    |
 | `ENCARGOS_EXPORT` | where CSV exports go                                                    | your downloads folder: the XDG setting, else `~/downloads`, else `~/Downloads` |
 | `ENCARGOS_EDITOR` | editor command                                                          | `vim`                                                                          |
 | `ENCARGOS_THEME`  | interface theme, e.g. `gruvbox`, `nord`, `tokyo-night`, `textual-light` | `textual-dark`                                                                 |
@@ -39,12 +40,12 @@ PDF folder so they can be re-read later.
 
 The screen is all data, with one bar at the bottom: the four tabs (`1 Ranking`
 `2 Chosen` `3 Offerings` `4 Unrated`; the open one has an accent number and a
-bold label, the others are dimmed) and `? Keys` `q Quit` on the right. Everything
-in the bar can be clicked. The state (term, weekly hours, distinct-only, how many
-combinations you chose and how many offerings are flagged) sits at the bottom of
-the details panel on the Ranking tab. Press `S` to also show it as one line in
-the bar on the other tabs; `S` again hides it (the choice is remembered). Press
-`?` for every key, `?` again to hide the list.
+bold label, the others are dimmed) and `? Keys` `q Quit` on the right.
+Everything in the bar can be clicked. The state (term, weekly hours,
+distinct-only, how many combinations you chose and how many offerings are
+flagged) sits at the bottom of the details panel on the Ranking tab. Press `S`
+to also show it as one line in the bar on the other tabs; `S` again hides it
+(the choice is remembered). Press `?` for every key, `?` again to hide the list.
 
 Term, weekly hours and distinct-only are changed in vim: press `s`, edit:
 
@@ -78,6 +79,8 @@ line on top. The app remembers these settings between runs.
 | `a`                 | on the Offerings tab: accept the highlighted flagged row as the app read it                                                                                                                              |
 | `I`                 | import older preference files: same box, for `.toml` files                                                                                                                                               |
 | `f`                 | edit `fixes.toml` in vim; every term is rebuilt after                                                                                                                                                    |
+| `R`                 | edit your rules (`rules.toml`: bonuses and penalties for every term) in vim, checked on save                                                                                                             |
+| `v`                 | view every rule in effect: minimum score and options, bonuses, your rules, "what if" groups, each with where it comes from (`encargos rules` prints it too)                                              |
 | `i`                 | import PDFs: type the full path of a file, folder or shell glob (`~`, `*`, `?`, `[..]`, `**`); the box starts empty, shows what matches as you type, `→` completes paths                                 |
 | `r` / `q`           | reload / quit                                                                                                                                                                                            |
 
@@ -99,21 +102,18 @@ counts "chosen N of 8". The target is 8 by default; change it with `CHOICES =
 target is always allowed). The **Chosen** tab lists your choices in the order
 you marked them, and the CSV keeps that order; `space` there removes one.
 
-`x` writes `choices-YYYYSS.csv` to your downloads folder (or `$ENCARGOS_EXPORT`),
- one line per class:
+`x` writes `choices-YYYYSS.csv` to your downloads folder (or
+`$ENCARGOS_EXPORT`), one line per class:
 
     choice,score,weekly_hours,campus,discipline,course,schedule,days,shift,slots,hours,class_score
 
 Choices are kept in the database, so they survive restarts. Scores in the export
 use your current preferences.
 
-Tabs: 
-* **Ranking**: combinations, with the score breakdown of the selected one on the
-  right,
-* **Chosen**: lists your choices,
-* **Offerings**: every class with its score and flags,
-* **Unrated**: names in the PDF your preference file doesn't mention yet; they
-  count 0.
+Tabs: **Ranking** (combinations, with the score breakdown of the selected one on
+the right), **Chosen**, **Offerings** (every class with its score and flags),
+**Unrated** (names in the PDF your preference file doesn't mention yet; they
+count 0).
 
 Command line, for scripts or a quick look:
 
@@ -144,20 +144,27 @@ Combination score = sum of class scores + bonuses. Each bonus is added when it
 holds and subtracted when it doesn't, as in core.py:
 
     [BONUS]
-    SAME_CAMPUS     = 1   # all classes on one campus
-    SAME_DISCIPLINE = 1   # all classes the same discipline
-    CONTIGUOUS      = 1   # same days and shift, slots back to back (24M23 + 24M45)
-    FEWEST_CLASSES  = 1   # uses the fewest classes any combination needs
+    SAME_CAMPUS     = 1 # all classes on one campus
+    SAME_DISCIPLINE = 1 # all classes the same discipline
+    CONTIGUOUS      = 1 # same days and shift, slots back to back (24M23 + 24M45)
+    FEWEST_CLASSES  = 1 # uses the fewest classes any combination needs
 
     [OPTIONS]
     MIN_CLASS_SCORE = 1
-    LOAD            = 12  # weekly hours the interface starts with
-    CHOICES         = 8   # how many combinations you mean to choose
+    LOAD            = 12 # weekly hours the interface starts with
+    CHOICES         = 8  # how many combinations you mean to choose
 
 Both sections are optional; these are the defaults. Set a bonus to 0 to turn it
 off.
 
 ### Rules: your own bonuses and penalties
+
+Rules live in `rules.toml` in your data folder (`$ENCARGOS_RULES`) and count
+for every term. Press `R` to edit it in vim: it starts as a commented template,
+so remove the `#` in front of a rule to turn it on. When you save, the file is
+checked; a mistake (a misspelled condition, `[[rule]]` in lowercase...) reopens
+vim with the error on top, and `:cq` drops your changes. A rule meant for one
+term only can also go in that term's preference file (`e`).
 
 `[[RULE]]` tables add `points` to a combination when **all** their conditions
 hold (negative points are a penalty), and `otherwise` (default 0) when they
@@ -189,20 +196,24 @@ don't. They show in the details panel next to the bonuses.
 | `gap = 1`                                                                         | has at least this many empty slots between classes in one day and shift                                                                                                                            |
 | `same_campus`, `same_discipline`, `contiguous`, `fewest_classes` = `true`/`false` | the [BONUS] checks                                                                                                                                                                                 |
 
+`[[REQUIRE]]` groups (the "what if" sections) can go in `rules.toml` too; a
+term's preference file overrides them.
+
 `[BONUS]` is a shortcut: `SAME_CAMPUS = 1` is the same as a rule with
 `same_campus = true`, `points = 1`, `otherwise = -1`. A misspelled condition is
-reported when the file is loaded. New terms (`t` past the last one, `new-term`)
-copy the previous term's rules and groups.
+reported when the file is loaded, and so is any unknown section in a preference
+file. New terms (`t` past the last one, `new-term`) copy the previous term's
+rules and groups.
 
 ### "What if I had to" sections
 
-Below the best combinations overall, Ranking has one section per group: the
-best combinations with at least one evening class, then with at least one
-class at Aparecida. Classes of the group count even when their score is below
+Below the best combinations overall, Ranking has one section per group: the best
+combinations with at least one evening class, then with at least one class at
+Aparecida. Classes of the group count even when their score is below
 `MIN_CLASS_SCORE`; every other class still needs it. Same weights and bonuses,
 best first. `n` / `N` jump between sections, and you can choose from any of
-them. To change the groups, add `[[REQUIRE]]` tables (they replace the
-defaults; `REQUIRE = []` at the top of the file turns them off):
+them. To change the groups, add `[[REQUIRE]]` tables (they replace the defaults;
+`REQUIRE = []` at the top of the file turns them off):
 
     [[REQUIRE]]
     name   = "Evening"

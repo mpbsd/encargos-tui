@@ -200,6 +200,12 @@ def parse_settings(text: str, loads) -> dict:
     load = data.get("load")
     if not isinstance(load, int) or isinstance(load, bool) or not loads[0] <= load <= loads[-1]:
         raise ValueError(f"load must be a whole number from {loads[0]} to {loads[-1]}, got {load!r}")
+    extra = [k for k in data if k not in ("term", "load", "distinct")]
+    if extra:
+        where = ("rules go in rules.toml (press R)" if any(
+            k.upper() in ("RULE", "REQUIRE", "BONUS") for k in extra)
+            else "only term, load and distinct go here")
+        raise ValueError(f"unknown setting {', '.join(map(repr, extra))}: {where}")
     distinct = data.get("distinct", True)
     if not isinstance(distinct, bool):
         raise ValueError(f"distinct must be true or false, got {distinct!r}")
@@ -227,6 +233,39 @@ def edit_settings(values: dict, terms, loads) -> dict | None:
             error = str(exc)
             body = "\n".join(l for l in new.splitlines() if not l.startswith("# ERROR"))
             text = f"# ERROR: {error}\n" + body + "\n"
+
+
+def edit_rules(path: Path) -> bool:
+    """Edit rules.toml in vim on a copy; save it back only once it's valid.
+
+    Returns True if the file changed, False if cancelled (:cq) or unchanged.
+    """
+    from .rules import RuleError, load_rules_file
+    old = path.read_text(encoding="utf-8") if path.is_file() else ""
+    text = old
+    while True:
+        with tempfile.NamedTemporaryFile("w", suffix="-rules.toml", delete=False,
+                                         encoding="utf-8") as f:
+            f.write(text)
+            tmp = Path(f.name)
+        try:
+            status = run_editor(tmp)
+            new = tmp.read_text(encoding="utf-8")
+            if status:  # :cq
+                return False
+            new = "\n".join(l for l in new.splitlines() if not l.startswith("# ERROR")) + "\n"
+            tmp.write_text(new, encoding="utf-8")
+            try:
+                load_rules_file(tmp)
+            except RuleError as exc:
+                text = f"# ERROR: {exc}\n# Fix it and save (:wq), or :cq to drop your changes.\n" + new
+                continue
+        finally:
+            tmp.unlink(missing_ok=True)
+        if new == old:
+            return False
+        path.write_text(new, encoding="utf-8")
+        return True
 
 
 WEIGHTS_HELP = """\

@@ -7,6 +7,7 @@ Every location can be changed with an environment variable:
     ENCARGOS_PREFS   preference files       $ENCARGOS_HOME/prefs
     ENCARGOS_PDF     offering PDFs          $ENCARGOS_HOME/pdf
     ENCARGOS_FIXES   typo fixes             $ENCARGOS_HOME/fixes.toml
+    ENCARGOS_RULES   your rules             $ENCARGOS_HOME/rules.toml
     ENCARGOS_EXPORT  where CSVs are saved   your downloads folder
     ENCARGOS_EDITOR  editor command         vim
     ENCARGOS_THEME   interface theme        textual-dark (any Textual theme name)
@@ -25,8 +26,9 @@ from pathlib import Path
 
 TERM_RE = re.compile(r"^(20[0-9]{2})(0[12])$")
 DEFAULT_FIXES = Path(__file__).with_name("fixes_default.toml")
+DEFAULT_RULES = Path(__file__).with_name("rules_default.toml")
 ENV_VARS = ("ENCARGOS_HOME", "ENCARGOS_DB", "ENCARGOS_PREFS", "ENCARGOS_PDF",
-            "ENCARGOS_FIXES", "ENCARGOS_EXPORT", "ENCARGOS_EDITOR", "ENCARGOS_THEME")
+            "ENCARGOS_FIXES", "ENCARGOS_RULES", "ENCARGOS_EXPORT", "ENCARGOS_EDITOR", "ENCARGOS_THEME")
 
 
 def _env_path(name: str) -> Path | None:
@@ -64,6 +66,7 @@ class Paths:
     pdf_dir: Path
     fixes: Path
     export_dir: Path
+    rules: Path = None  # type: ignore[assignment]
 
     def prefs(self, term: str) -> Path:
         return self.prefs_dir / f"{term}.toml"
@@ -82,11 +85,15 @@ def paths(home: str | Path | None = None) -> Paths:
         pdf_dir=_env_path("ENCARGOS_PDF") or h / "pdf",
         fixes=_env_path("ENCARGOS_FIXES") or h / "fixes.toml",
         export_dir=_env_path("ENCARGOS_EXPORT") or downloads_dir(),
+        rules=_env_path("ENCARGOS_RULES") or h / "rules.toml",
     )
     for d in (p.home, p.db.parent, p.prefs_dir, p.pdf_dir, p.fixes.parent):
         d.mkdir(parents=True, exist_ok=True)
     if not p.fixes.exists():  # first run: start from the fixes that ship with the app
         shutil.copyfile(DEFAULT_FIXES, p.fixes)
+    if not p.rules.exists():  # a commented template: no rule is on until you say so
+        p.rules.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(DEFAULT_RULES, p.rules)
     return p
 
 
@@ -122,6 +129,6 @@ def valid_term(term: str) -> bool:
 
 def describe(p: Paths) -> str:
     rows = [("data", p.home), ("database", p.db), ("preferences", p.prefs_dir),
-            ("PDFs", p.pdf_dir), ("fixes", p.fixes), ("exports", p.export_dir),
+            ("PDFs", p.pdf_dir), ("fixes", p.fixes), ("rules", p.rules), ("exports", p.export_dir),
             ("editor", " ".join(editor())), ("theme", theme() or "textual-dark (default)")]
     return "\n".join(f"{k:<12} {v}" for k, v in rows)

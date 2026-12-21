@@ -75,7 +75,7 @@ def resolve(con, p: Paths, term: str, known: dict | None = None
     if not picks:
         return []
     offs = db.offerings(con, term)
-    prefs = Prefs.load(p.prefs(term))
+    prefs = Prefs.load(p.prefs(term), p.rules)
     by_load = {load: _index(r) for load, r in (known or {}).items()}
     out = []
     for sig, load in picks.items():

@@ -54,6 +54,16 @@ class Group:
         return True
 
 
+def _group(g: dict) -> Group:
+    from .rules import RuleError
+    g = {k.lower(): v for k, v in g.items()}
+    bad = set(g) - {"name", "shift", "campus", "course", "discipline"}
+    if bad or "name" not in g:
+        raise RuleError(f"[[REQUIRE]] {g.get('name', '')!r}: needs name, and only shift, "
+                        f"campus, course, discipline" + (f" (not {', '.join(sorted(bad))})" if bad else ""))
+    return Group(**g)
+
+
 DEFAULT_GROUPS = [Group("Evening", shift="N"), Group("Aparecida", campus="APARECIDA")]
 
 
@@ -66,20 +76,39 @@ class Prefs:
     options: dict[str, int] = field(default_factory=lambda: dict(DEFAULT_OPTIONS))
     groups: list[Group] = field(default_factory=lambda: list(DEFAULT_GROUPS))
     rules: list = field(default_factory=list)
+    # where things came from, for the "rules in effect" view
+    rule_sources: list[str] = field(default_factory=list)
+    groups_from: str = "default"
+    set_keys: set[str] = field(default_factory=set)  # BONUS.X / OPTIONS.Y given in the file
+    rules_file: Path | None = None
 
     @classmethod
-    def load(cls, path: Path) -> "Prefs":
+    def load(cls, path: Path, rules_file: Path | None = None) -> "Prefs":
+        """A term's preferences, plus the rules in rules_file (rules.toml) if given."""
+        from .rules import Rule, check_sections, load_rules_file
         data = tomllib.loads(path.read_text(encoding="utf-8"))
+        check_sections(data, (*KINDS, "BONUS", "OPTIONS", "RULE", "REQUIRE"), path.name)
         p = cls(path)
         for kind in KINDS:
             for name, w in data.get(kind, {}).items():
                 p.tables[kind][_k(kind, name)] = (name, int(w))
         p.bonus.update({k.upper(): int(v) for k, v in data.get("BONUS", {}).items()})
+        p.set_keys = {f"{t}.{k.upper()}" for t in ("BONUS", "OPTIONS") for k in data.get(t, {})}
+        p.rules_file = rules_file
         p.options.update({k.upper(): int(v) for k, v in data.get("OPTIONS", {}).items()})
-        from .rules import Rule
-        p.rules = [Rule.from_toml(d, i) for i, d in enumerate(data.get("RULE", []), 1)]
-        if "REQUIRE" in data:  # [[REQUIRE]] tables replace the default groups; REQUIRE = [] drops them
-            p.groups = [Group(**{k.lower(): v for k, v in g.items()}) for g in data["REQUIRE"]]
+        shared, shared_groups = load_rules_file(rules_file) if rules_file else ([], None)
+        own = [Rule.from_toml(d, i) for i, d in enumerate(data.get("RULE", []), len(shared) + 1)]
+        p.rules = shared + own
+        p.rule_sources = [rules_file.name if rules_file else ""] * len(shared) + [path.name] * len(own)
+        # [[REQUIRE]] replaces the default groups (REQUIRE = [] drops them); the
+        # term's file wins over rules.toml
+        groups = data["REQUIRE"] if "REQUIRE" in data else shared_groups
+        if "REQUIRE" in data:
+            p.groups_from = path.name
+        elif shared_groups is not None:
+            p.groups_from = rules_file.name
+        if groups is not None:
+            p.groups = [_group(g) for g in groups]
         return p
 
     def weight(self, kind: str, name: str) -> int | None:

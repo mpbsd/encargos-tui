@@ -69,6 +69,8 @@ def main(argv=None) -> None:
     s.add_argument("-o", "--output", type=Path,
                    help="default: choices-TERM.csv in your downloads folder ($ENCARGOS_EXPORT)")
 
+    s = sub.add_parser("rules", help="list every rule in effect for a term")
+    s.add_argument("-t", "--term")
     s = sub.add_parser("rank", help="print the best combinations")
     s.add_argument("-t", "--term")
     s.add_argument("-l", "--load", type=int)
@@ -155,9 +157,14 @@ def main(argv=None) -> None:
         print(f"{n} combinations written to {path}"
               + (f"; {skipped} no longer valid, left out" if skipped else ""))
 
+    elif a.cmd == "rules":
+        from .rules import describe
+        term = _term(con, a.term)
+        print("\n".join(describe(Prefs.load(p.prefs(term), p.rules))))
+
     elif a.cmd == "rank":
         term = _term(con, a.term)
-        pr = Prefs.load(p.prefs(term))
+        pr = Prefs.load(p.prefs(term), p.rules)
         load = a.load or pr.options.get("LOAD", 12)
         r = rank(db.offerings(con, term), pr, load)
         combos = distinct(r.combos, a.top) if a.distinct else r.combos[: a.top]
