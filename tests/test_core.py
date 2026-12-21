@@ -196,7 +196,12 @@ def test_choose_and_export(data, tmp_path):
     path, n, skipped = choices.export_csv(con, p, "202602", tmp_path / "c.csv")
     rows = list(csv.DictReader(path.open()))
     assert (n, skipped) == (2, 0)
-    assert rows[0]["choice"] == "1" and int(rows[0]["score"]) == combos[0].score
+    # the order you marked them in, not the ranking order
+    assert [c.score for c, _, _ in choices.resolve(con, p, "202602")] == \
+        [combos[1].score, combos[0].score]
+    assert rows[0]["choice"] == "1" and int(rows[0]["score"]) == combos[1].score
+    first = [r for r in rows if r["choice"] == "1"]
+    assert len(first) == len(combos[1].classes)
     assert len(rows) == len(combos[0].classes) + len(combos[1].classes)
     assert pr.options["CHOICES"] == 8
     choices.clear(con, "202602")

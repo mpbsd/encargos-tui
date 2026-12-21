@@ -56,7 +56,8 @@ def clear(con, term: str) -> None:
 
 
 def resolve(con, p: Paths, term: str) -> list[tuple[Combo | None, int, str]]:
-    """Chosen combinations, scored with the current preferences, best first.
+    """Chosen combinations, scored with the current preferences, in the order you
+    marked them.
 
     Each item is (combo, load, signature); combo is None if the classes no
     longer form a valid combination (e.g. you removed one of them).
@@ -72,7 +73,6 @@ def resolve(con, p: Paths, term: str) -> list[tuple[Combo | None, int, str]]:
         if load not in by_load:
             by_load[load] = {signature(c): c for c in rank(offs, prefs, load).combos}
         out.append((by_load[load].get(sig), load, sig))
-    out.sort(key=lambda t: -(t[0].score if t[0] else -999))
     return out
 
 

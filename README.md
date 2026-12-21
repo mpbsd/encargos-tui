@@ -43,8 +43,8 @@ bold label, the others are dimmed) and `? Keys` `q Quit` on the right. Everythin
 in the bar can be clicked. The state (term, weekly hours, distinct-only, how many
 combinations you chose and how many offerings are flagged) sits at the bottom of
 the details panel on the Ranking tab. Press `S` to also show it as one line in
-the bar on the other tabs; `S` again hides it (the choice is remembered). Press
-`?` for every key, `?` again to hide the list.
+the bar on the other tabs; `S` again hides it (the choice is remembered). Press `?` for
+every key, `?` again to hide the list.
 
 Term, weekly hours and distinct-only are changed in vim: press `s`, edit
 
@@ -83,48 +83,44 @@ line on top. The app remembers these settings between runs.
 ## Bringing in older preference files
 
 `I` in the interface, or `encargos import-prefs`, takes files named like
-`202501.toml` (the term comes from the name; use `-t 202501` on the command line
-for a file named otherwise). A term without preferences gets a copy of the file
-as it is. If the term already has one, names it lacks are added and your current
-weights are kept; the report says how many differ. On the command line,
-`--replace` overwrites instead, keeping the old file as `.toml.bak`. Files that
-aren't preference files are skipped with the reason.
+`202501.toml` (the term comes from the name; use `-t 202501` on the command
+line for a file named otherwise). A term without preferences gets a copy of
+the file as it is. If the term already has one, names it lacks are added and
+your current weights are kept; the report says how many differ. On the command
+line, `--replace` overwrites instead, keeping the old file as `.toml.bak`.
+Files that aren't preference files are skipped with the reason.
 
 ## Choosing and exporting
 
-Highlight a combination and press `space`; a check mark appears and the header
-counts "chosen N/8". The target is 8 by default; change it with `CHOICES = 10`
-under `[OPTIONS]` in the term's preference file (choosing more than the target
-is always allowed). The **Chosen** tab lists your choices, best score first;
-`space` there removes one.
+Highlight a combination and press `space`; a check mark appears and the state
+counts "chosen N of 8". The target is 8 by default; change it with `CHOICES =
+10` under `[OPTIONS]` in the term's preference file (choosing more than the
+target is always allowed). The **Chosen** tab lists your choices in the order
+you marked them, and the CSV keeps that order; `space` there removes one.
 
-`x` writes `choices-YYYYSS.csv` to your downloads folder (or `$ENCARGOS_EXPORT`),
- one line per class:
+`x` writes `choices-YYYYSS.csv` to your downloads folder (or `$ENCARGOS_EXPORT`), one line per class:
 
     choice,score,weekly_hours,campus,discipline,course,schedule,days,shift,slots,hours,class_score
 
-Choices are kept in the database, so they survive restarts. Scores in the export
-use your current preferences.
+Choices are kept in the database, so they survive restarts. Scores in the
+export use your current preferences.
 
-Tabs:
-
-- **Ranking**: combinations, with the score breakdown of the selected one on the right,
-- **Chosen**: your actual choices,
-- **Offerings**: every class with its score and flags,
-- **Unrated**: names in the PDF your preference file doesn't mention yet; they count 0.
+Tabs: **Ranking** (combinations, with the score breakdown of the selected one
+on the right), **Chosen**, **Offerings** (every class with its score and flags), **Unrated**
+(names in the PDF your preference file doesn't mention yet; they count 0).
 
 Command line, for scripts or a quick look:
 
-    encargos paths                                   # where data, database and exports live
-    encargos import PATH|GLOB ...                    # e.g. encargos import ~/somewhere/*.pdf
-                                                     # quote a glob to let encargos expand it (adds ** support)
-    encargos import-prefs PATH|GLOB ... [--replace]  # older preference files
-    encargos issues -t 202602                        # what the importer flagged
-    encargos edit -t 202602 [--flagged]              # fix offerings in vim
-    encargos accept -t 202602 [POS ...]              # accept flagged rows (default: all acceptable)
+    encargos paths                          # where data, database and exports live
+    encargos import PATH|GLOB ...           # e.g. encargos import ~/somewhere/*.pdf
+                                            # quote a glob to let encargos expand it (adds ** support)
+    encargos import-prefs PATH|GLOB ... [--replace]   # older preference files
+    encargos issues -t 202602               # what the importer flagged
+    encargos edit -t 202602 [--flagged]     # fix offerings in vim
+    encargos accept -t 202602 [POS ...]     # accept flagged rows (default: all acceptable)
     encargos new-term 202701 [--from 202602]
     encargos rank -t 202602 -l 12 -n 5 [--distinct]
-    encargos export -t 202602 [-o file.csv]          # chosen combinations to CSV
+    encargos export -t 202602 [-o file.csv]  # chosen combinations to CSV
 
 The editor is vim; set `ENCARGOS_EDITOR` to use something else.
 
@@ -142,33 +138,32 @@ Combination score = sum of class scores + bonuses. Each bonus is added when it
 holds and subtracted when it doesn't, as in core.py:
 
     [BONUS]
-    SAME_CAMPUS     = 1  # all classes on one campus
-    SAME_DISCIPLINE = 1  # all classes the same discipline
-    CONTIGUOUS      = 1  # same days and shift, slots back to back (24M23 + 24M45)
-    FEWEST_CLASSES  = 1  # uses the fewest classes any combination needs
+    SAME_CAMPUS     = 1   # all classes on one campus
+    SAME_DISCIPLINE = 1   # all classes the same discipline
+    CONTIGUOUS      = 1   # same days and shift, slots back to back (24M23 + 24M45)
+    FEWEST_CLASSES  = 1   # uses the fewest classes any combination needs
 
     [OPTIONS]
     MIN_CLASS_SCORE = 1
     LOAD            = 12  # weekly hours the interface starts with
     CHOICES         = 8   # how many combinations you mean to choose
 
-Both sections are optional; these are the defaults. Set a bonus to 0 to turn it
-off.
+Both sections are optional; these are the defaults. Set a bonus to 0 to turn it off.
 
 ## How the PDF is cleaned
 
 The importer reads the PDF tables cell by cell, keeping campus and shift
-headers. Text is uppercased and accents removed; names are then matched ignoring
-spaces and punctuation against `fixes.toml`, your preference files and any
-well-spaced spelling seen in another PDF. So "CálculoNumérico" in the 2025 PDFs
-becomes CALCULO NUMERICO without a fix. What can't be matched is flagged
-(unrecognized name, missing name, odd schedule like EaD, schedule shift
-different from the MANHÃ/TARDE/NOITE header) and stays visible for you to fix
-with `O` or with a line in `fixes.toml`.
+headers. Text is uppercased and accents removed; names are then matched
+ignoring spaces and punctuation against `fixes.toml`, your preference files
+and any well-spaced spelling seen in another PDF. So "CálculoNumérico" in the
+2025 PDFs becomes CALCULO NUMERICO without a fix. What can't be matched is
+flagged (unrecognized name, missing name, odd schedule like EaD, schedule
+shift different from the MANHÃ/TARDE/NOITE header) and stays visible for you
+to fix with `O` or with a line in `fixes.toml`.
 
-The database keeps the PDF text and your corrections separately, so re-importing
-a PDF or changing `fixes.toml` never loses your corrections. Browse it with
-`sqlite3 ~/.local/share/encargos/encargos.db 'select * from offerings'`.
+The database keeps the PDF text and your corrections separately, so
+re-importing a PDF or changing `fixes.toml` never loses your corrections.
+Browse it with `sqlite3 ~/.local/share/encargos/encargos.db 'select * from offerings'`.
 
 ## Checking what you fix
 
