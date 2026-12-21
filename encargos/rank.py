@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from . import schedule
 from .db import Offering
 from .prefs import Prefs
+from .rules import Context
 
 MAX_COMBOS = 300_000
 
@@ -42,6 +43,13 @@ class Ranking:
     candidates: list[tuple[Offering, int]]
     left_out: list[tuple[Offering, int | None, str]]
     truncated: bool = False
+    # "what if I had to": (group name, best combinations with at least one matching class)
+    groups: list[tuple[str, list[Combo]]] = field(default_factory=list)
+
+    def all_combos(self):
+        yield from self.combos
+        for _, cs in self.groups:
+            yield from cs
 
 
 def contiguous(classes) -> bool:
@@ -61,28 +69,20 @@ def _bonuses(classes, prefs: Prefs, fewest: int) -> list[tuple[str, int]]:
         "CONTIGUOUS": contiguous(classes),
         "FEWEST_CLASSES": len(classes) == fewest,
     }
-    return [(name, b.get(name, 0) if ok else -b.get(name, 0))
-            for name, ok in checks.items() if b.get(name, 0)]
+    out = [(name, b.get(name, 0) if ok else -b.get(name, 0))
+           for name, ok in checks.items() if b.get(name, 0)]
+    if prefs.rules:
+        ctx = Context(classes, {k.lower(): v for k, v in checks.items()})
+        for rule in prefs.rules:
+            v = rule.value(ctx)
+            if v:
+                out.append((rule.name, v))
+    return out
 
 
-def rank(offerings: list[Offering], prefs: Prefs, load: int) -> Ranking:
-    min_score = prefs.options.get("MIN_CLASS_SCORE", 1)
-    cands, left_out = [], []
-    for o in offerings:
-        if not o.use:
-            left_out.append((o, None, "marked not to use"))
-        elif not o.rankable:
-            left_out.append((o, None, "; ".join(o.issues) or "no schedule"))
-        else:
-            s, _ = prefs.class_score(o)
-            if s < min_score:
-                left_out.append((o, s, f"score below {min_score}"))
-            elif o.hours > load:
-                left_out.append((o, s, f"{o.hours}h is more than the load"))
-            else:
-                cands.append((o, s))
-    cands.sort(key=lambda c: (-c[1], c[0].pos))
-
+def _enumerate(cands: list[tuple[Offering, int]], load: int, first: int | None = None):
+    """Index tuples of non-clashing classes adding up to load. With first, the lowest
+    index must be below it (used to force at least one class of a group)."""
     found: list[tuple[int, ...]] = []
     truncated = False
 
@@ -93,7 +93,8 @@ def rank(offerings: list[Offering], prefs: Prefs, load: int) -> Ranking:
             if len(found) >= MAX_COMBOS:
                 truncated = True
             return
-        for i in range(start, len(cands)):
+        stop = first if (first is not None and not chosen) else len(cands)
+        for i in range(start, stop):
             if truncated:
                 return
             o = cands[i][0]
@@ -106,20 +107,65 @@ def rank(offerings: list[Offering], prefs: Prefs, load: int) -> Ranking:
             chosen.pop()
 
     walk(0, [], 0)
+    return found, truncated
+
+
+def _combos(cands, found, prefs: Prefs) -> list[Combo]:
     fewest = min((len(f) for f in found), default=0)
     combos, seen = [], set()
     for idx in found:
-        classes = tuple(sorted((cands[i][0] for i in idx),
-                               key=lambda o: (o.slot.shift, min(o.slot.days), o.slot.slots)))
+        picked = sorted((cands[i] for i in idx),
+                        key=lambda c: (c[0].slot.shift, min(c[0].slot.days), c[0].slot.slots))
+        classes = tuple(c[0] for c in picked)
         # two sections of the same class with the same schedule are the same choice
         sig = tuple((o.campus, o.discipline, o.course, o.schedule) for o in classes)
         if sig in seen:
             continue
         seen.add(sig)
-        scores = tuple(prefs.class_score(o)[0] for o in classes)
+        scores = tuple(c[1] for c in picked)
         combos.append(Combo(classes, scores, _bonuses(classes, prefs, fewest)))
     combos.sort(key=lambda c: (-c.score, len(c.classes), -c.base))
-    return Ranking(combos, cands, left_out, truncated)
+    return combos
+
+
+def rank(offerings: list[Offering], prefs: Prefs, load: int, groups: bool = True) -> Ranking:
+    min_score = prefs.options.get("MIN_CLASS_SCORE", 1)
+    cands, left_out, usable = [], [], []
+    for o in offerings:
+        if not o.use:
+            left_out.append((o, None, "marked not to use"))
+        elif not o.rankable:
+            left_out.append((o, None, "; ".join(o.issues) or "no schedule"))
+        else:
+            s, _ = prefs.class_score(o)
+            if o.hours > load:
+                left_out.append((o, s, f"{o.hours}h is more than the load"))
+                continue
+            usable.append((o, s))
+            if s < min_score:
+                left_out.append((o, s, f"score below {min_score}"))
+            else:
+                cands.append((o, s))
+    order = lambda c: (-c[1], c[0].pos)  # noqa: E731
+    cands.sort(key=order)
+    found, truncated = _enumerate(cands, load)
+    out = Ranking(_combos(cands, found, prefs), cands, left_out, truncated)
+
+    if groups:
+        for g in prefs.groups:
+            # "If I had to teach one of these": every matching class may enter, whatever
+            # its score; the rest still need the minimum. Matching classes go first and
+            # the first class of a combination must be one of them.
+            match = sorted((c for c in usable if g.matches(c[0])), key=order)
+            if not match:
+                out.groups.append((g.name, []))
+                continue
+            ids = {c[0].pos for c in match}
+            gc = match + [c for c in cands if c[0].pos not in ids]
+            gfound, gtrunc = _enumerate(gc, load, first=len(match))
+            out.truncated |= gtrunc
+            out.groups.append((g.name, _combos(gc, gfound, prefs)))
+    return out
 
 
 def distinct(combos: list[Combo], limit: int | None = None) -> list[Combo]:

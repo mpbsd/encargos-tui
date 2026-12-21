@@ -19,6 +19,7 @@ from .prefs import Prefs, seed
 from .rank import Combo, distinct, rank
 
 MAX_ROWS = 500
+GROUP_ROWS = 100  # per "what if" section when showing all combinations
 LOADS = list(range(2, 25))
 
 
@@ -200,6 +201,8 @@ class EncargosApp(App):
         Binding("2", "goto_tab(1)", "Chosen tab", show=False),
         Binding("3", "goto_tab(2)", "Offerings tab", show=False),
         Binding("4", "goto_tab(3)", "Unrated tab", show=False),
+        Binding("n", "section(1)", "Next section of Ranking (Evening, Aparecida...)", show=False),
+        Binding("N", "section(-1)", "Previous section of Ranking", show=False),
         Binding("J", "detail(1)", "Scroll details down", show=False),
         Binding("K", "detail(-1)", "Scroll details up", show=False),
         Binding("w", "edit_weights", "Weights of what's highlighted (vim)", show=False),
@@ -232,7 +235,9 @@ class EncargosApp(App):
         self.state_in_bar = db.get_setting(self.con, "state_in_bar", "0") == "1"
         self._msgs: list[str] = []
         self.combos: list[Combo] = []
-        self.shown: list[Combo] = []
+        self.ranking = None
+        self.shown: list[Combo | None] = []  # one per Ranking row; None = section title
+        self.labels: list[str] = []
         self.prefs: Prefs | None = None
 
     @property
@@ -311,8 +316,10 @@ class EncargosApp(App):
         self._save_session()
 
         self.combos = []
+        self.ranking = None
         if self.prefs and offs:
             r = rank(offs, self.prefs, self.load_hours)
+            self.ranking = r
             self.combos = r.combos
             if r.truncated:
                 msg.append("[yellow]Too many combinations; showing the first ones found[/]")
@@ -364,7 +371,8 @@ class EncargosApp(App):
         self.chosen_items = []
         if self.prefs:
             try:
-                self.chosen_items = choices.resolve(self.con, self.paths, self.term)
+                known = {self.load_hours: self.ranking} if self.ranking else None
+                self.chosen_items = choices.resolve(self.con, self.paths, self.term, known)
             except FileNotFoundError:
                 pass
         for i, (c, load, sig) in enumerate(self.chosen_items, 1):
@@ -380,15 +388,30 @@ class EncargosApp(App):
     def _fill_combos(self) -> None:
         t = self.query_one("#combos", DataTable)
         t.clear()
-        only_distinct = self.distinct
-        self.shown = distinct(self.combos) if only_distinct else self.combos[:MAX_ROWS]
+        pick = (lambda cs, cap: distinct(cs)) if self.distinct else (lambda cs, cap: cs[:cap])
+        sections = [("", pick(self.combos, MAX_ROWS))]
+        if self.ranking:
+            # "If I had to teach one of these": best combinations with at least one class
+            # of each group (evening, Aparecida...), ranked with the same weights.
+            sections += [(name, pick(cs, GROUP_ROWS)) for name, cs in self.ranking.groups]
         picked = choices.chosen(self.con, self.term)
-        for i, c in enumerate(self.shown, 1):
-            mark = Text("✓", style="bold green") if choices.signature(c) in picked else ""
-            t.add_row(str(i), mark, Text(str(c.score), style="bold"), str(len(c.classes)),
-                      str(c.hours), Text("\n").join(_short(o) for o in c.classes),
-                      key=str(i), height=len(c.classes))
-        if not self.shown:
+        self.shown, self.labels = [], []
+        for name, combos in sections:
+            if name:
+                self.shown.append(None)
+                self.labels.append(name)
+                t.add_row("", "", "", "", "", Text(
+                    f"── Best with at least one {name} class"
+                    + ("" if combos else ": none fits this load") + " ──",
+                    style="bold yellow"), key=f"section-{name}")
+            for i, c in enumerate(combos, 1):
+                mark = Text("✓", style="bold green") if choices.signature(c) in picked else ""
+                t.add_row(str(i), mark, Text(str(c.score), style="bold"), str(len(c.classes)),
+                          str(c.hours), Text("\n").join(_short(o) for o in c.classes),
+                          key=f"{name}-{i}", height=len(c.classes))
+                self.shown.append(c)
+                self.labels.append(f"{name} #{i}" if name else f"#{i}")
+        if not any(self.shown):
             self.query_one("#detail-body", Static).update(
                 "\n\n".join(self._msgs) or "No combination fits this load.")
         else:
@@ -427,6 +450,16 @@ class EncargosApp(App):
         if not (0 <= idx < len(self.shown)):
             return
         c = self.shown[idx]
+        if c is None:
+            name = self.labels[idx]
+            n = len(next((cs for g, cs in self.ranking.groups if g == name), []))
+            self.query_one("#detail-body", Static).update(
+                f"[b]If you had to teach one {name} class[/b]\n\n"
+                f"The best combinations with at least one {name} class, ranked with your "
+                f"weights. Those classes count even when their score is below the minimum.\n\n"
+                f"{n} combinations found. Groups are set by [b]\\[\\[REQUIRE]][/b] in the "
+                f"preference file (default: Evening and Aparecida).")
+            return
         tab = Table(box=None, pad_edge=False, show_header=True, header_style="bold")
         for col in ("Class", "Campus", "Course", "Disc.", "Sched.", "Total"):
             tab.add_column(col)
@@ -446,7 +479,7 @@ class EncargosApp(App):
         bon.add_row(Text("Score", style="bold"), Text(str(c.score), style="bold"))
         from rich.console import Group
         self.query_one("#detail-body", Static).update(
-            Group(Text(f"#{idx + 1}  ·  {c.hours}h in {len(c.classes)} classes\n", style="bold"),
+            Group(Text(f"{self.labels[idx]}  ·  {c.hours}h in {len(c.classes)} classes\n", style="bold"),
                   tab, Text(""), bon))
 
     # ---------- events ----------
@@ -613,7 +646,8 @@ class EncargosApp(App):
     def _combo_under_cursor(self):
         if self.active_tab == "tab-rank":
             t = self.query_one("#combos", DataTable)
-            if t.row_count and 0 <= t.cursor_row < len(self.shown):
+            if t.row_count and 0 <= t.cursor_row < len(self.shown) \
+                    and self.shown[t.cursor_row] is not None:
                 return self.shown[t.cursor_row], self.load_hours
         elif self.active_tab == "tab-chosen":
             t = self.query_one("#chosen", DataTable)
@@ -637,15 +671,24 @@ class EncargosApp(App):
             return
         now = choices.toggle(self.con, self.term, load, c)
         n = len(choices.chosen(self.con, self.term))
+        # the same combination can sit in several Ranking sections: mark them all,
+        # whichever tab you chose or un-chose it from
+        if load == self.load_hours:
+            self._set_mark(choices.signature(c), now)
         if self.active_tab == "tab-rank":
             t = self.query_one("#combos", DataTable)
-            row = t.cursor_row
-            t.update_cell_at((row, 1), Text("✓", style="bold green") if now else "", update_width=True)
-            if row + 1 < t.row_count:
-                t.move_cursor(row=row + 1)
+            if t.cursor_row + 1 < t.row_count:
+                t.move_cursor(row=t.cursor_row + 1)
         if n == self.target and now:
             self.notify(f"{n} combinations chosen. Press x to export them.")
         self._fill_chosen()
+
+    def _set_mark(self, sig: str, on: bool) -> None:
+        t = self.query_one("#combos", DataTable)
+        for row, c in enumerate(self.shown):
+            if c is not None and choices.signature(c) == sig:
+                t.update_cell_at((row, 1), Text("✓", style="bold green") if on else "",
+                                 update_width=True)
 
     def action_clear_choices(self) -> None:
         choices.clear(self.con, self.term)
@@ -682,6 +725,20 @@ class EncargosApp(App):
                   "tab-offers": "#offers", "tab-unrated": "#unrated-scroll"}[TABS[i]]
         self.query_one(target).focus()
         self._update_status()
+
+    def action_section(self, step: int) -> None:
+        """n / N: jump to the next / previous section of Ranking, wrapping around."""
+        if self.active_tab != "tab-rank" or not self.shown:
+            return
+        starts = [0] + [i for i, c in enumerate(self.shown) if c is None]
+        t = self.query_one("#combos", DataTable)
+        row = t.cursor_row
+        if step > 0:
+            nxt = next((s for s in starts if s > row), starts[0])
+        else:
+            cur = max(s for s in starts if s <= row)
+            nxt = max((s for s in starts if s < cur), default=starts[-1])
+        t.move_cursor(row=nxt)
 
     def action_toggle_state(self) -> None:
         self.state_in_bar = not self.state_in_bar

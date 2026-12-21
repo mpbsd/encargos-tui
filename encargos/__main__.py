@@ -162,11 +162,16 @@ def main(argv=None) -> None:
         r = rank(db.offerings(con, term), pr, load)
         combos = distinct(r.combos, a.top) if a.distinct else r.combos[: a.top]
         print(f"{term}, {load}h/week: {len(r.combos)} combinations from {len(r.candidates)} classes")
-        for i, c in enumerate(combos, 1):
-            bon = ", ".join(f"{k.lower()} {v:+d}" for k, v in c.bonuses)
-            print(f"\n#{i}  score {c.score}  (classes {c.base}; {bon})")
-            for o, s in zip(c.classes, c.class_scores):
-                print(f"    {s:+d}  {o.label()}  [{o.campus}]")
+        sections = [("", combos)] + [
+            (name, distinct(cs, a.top) if a.distinct else cs[: a.top]) for name, cs in r.groups]
+        for name, combos in sections:
+            if name:
+                print(f"\n=== Best with at least one {name} class ===")
+            for i, c in enumerate(combos, 1):
+                bon = ", ".join(f"{k.lower()} {v:+d}" for k, v in c.bonuses)
+                print(f"\n{name + ' ' if name else ''}#{i}  score {c.score}  (classes {c.base}; {bon})")
+                for o, s in zip(c.classes, c.class_scores):
+                    print(f"    {s:+d}  {o.label()}  [{o.campus}]")
 
 
 if __name__ == "__main__":

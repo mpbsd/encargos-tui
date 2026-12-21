@@ -1,7 +1,7 @@
 # encargos
 
-Pick next term's teaching load from the "Disciplinas de Externas" PDF, ranked
-by the weights in your preference file. The highest score is on top.
+Pick next term's teaching load from the "Disciplinas de Externas" PDF, ranked by
+the weights in your preference file. The highest score is on top.
 
 ## Install
 
@@ -29,9 +29,9 @@ the one you like in `ENCARGOS_THEME` (e.g. in `~/.bashrc`).
 | `ENCARGOS_THEME`  | interface theme, e.g. `gruvbox`, `nord`, `tokyo-night`, `textual-light` | `textual-dark`                                                                 |
 
 `--data DIR` on the command line takes the place of `ENCARGOS_HOME`.
-`fixes.toml` is created from the app's built-in list the first time.
-Imported PDFs can come from anywhere (a path, a folder or a glob); a copy is
-kept in the PDF folder so they can be re-read later.
+`fixes.toml` is created from the app's built-in list the first time. Imported
+PDFs can come from anywhere (a path, a folder or a glob); a copy is kept in the
+PDF folder so they can be re-read later.
 
 ## Use
 
@@ -43,10 +43,10 @@ bold label, the others are dimmed) and `? Keys` `q Quit` on the right. Everythin
 in the bar can be clicked. The state (term, weekly hours, distinct-only, how many
 combinations you chose and how many offerings are flagged) sits at the bottom of
 the details panel on the Ranking tab. Press `S` to also show it as one line in
-the bar on the other tabs; `S` again hides it (the choice is remembered). Press `?` for
-every key, `?` again to hide the list.
+the bar on the other tabs; `S` again hides it (the choice is remembered). Press
+`?` for every key, `?` again to hide the list.
 
-Term, weekly hours and distinct-only are changed in vim: press `s`, edit
+Term, weekly hours and distinct-only are changed in vim: press `s`, edit:
 
     term     = "202602"
     load     = 12
@@ -67,6 +67,7 @@ line on top. The app remembers these settings between runs.
 | `space` (or `m`)    | choose / un-choose the highlighted combination                                                                                                                                                           |
 | `x`                 | export your chosen combinations to CSV                                                                                                                                                                   |
 | `C`                 | clear all choices for this term                                                                                                                                                                          |
+| `n` / `N`           | jump to the next / previous section of Ranking (best overall, Evening, Aparecida)                                                                                                                        |
 | `d`                 | "Distinct only" on/off (on by default: hides combinations sharing a class with a better one)                                                                                                             |
 | `+` / `-`           | weekly hours up / down                                                                                                                                                                                   |
 | `t` / `T`           | next / previous term                                                                                                                                                                                     |
@@ -83,12 +84,12 @@ line on top. The app remembers these settings between runs.
 ## Bringing in older preference files
 
 `I` in the interface, or `encargos import-prefs`, takes files named like
-`202501.toml` (the term comes from the name; use `-t 202501` on the command
-line for a file named otherwise). A term without preferences gets a copy of
-the file as it is. If the term already has one, names it lacks are added and
-your current weights are kept; the report says how many differ. On the command
-line, `--replace` overwrites instead, keeping the old file as `.toml.bak`.
-Files that aren't preference files are skipped with the reason.
+`202501.toml` (the term comes from the name; use `-t 202501` on the command line
+for a file named otherwise). A term without preferences gets a copy of the file
+as it is. If the term already has one, names it lacks are added and your current
+weights are kept; the report says how many differ. On the command line,
+`--replace` overwrites instead, keeping the old file as `.toml.bak`. Files that
+aren't preference files are skipped with the reason.
 
 ## Choosing and exporting
 
@@ -98,29 +99,34 @@ counts "chosen N of 8". The target is 8 by default; change it with `CHOICES =
 target is always allowed). The **Chosen** tab lists your choices in the order
 you marked them, and the CSV keeps that order; `space` there removes one.
 
-`x` writes `choices-YYYYSS.csv` to your downloads folder (or `$ENCARGOS_EXPORT`), one line per class:
+`x` writes `choices-YYYYSS.csv` to your downloads folder (or `$ENCARGOS_EXPORT`),
+ one line per class:
 
     choice,score,weekly_hours,campus,discipline,course,schedule,days,shift,slots,hours,class_score
 
-Choices are kept in the database, so they survive restarts. Scores in the
-export use your current preferences.
+Choices are kept in the database, so they survive restarts. Scores in the export
+use your current preferences.
 
-Tabs: **Ranking** (combinations, with the score breakdown of the selected one
-on the right), **Chosen**, **Offerings** (every class with its score and flags), **Unrated**
-(names in the PDF your preference file doesn't mention yet; they count 0).
+Tabs: 
+* **Ranking**: combinations, with the score breakdown of the selected one on the
+  right,
+* **Chosen**: lists your choices,
+* **Offerings**: every class with its score and flags,
+* **Unrated**: names in the PDF your preference file doesn't mention yet; they
+  count 0.
 
 Command line, for scripts or a quick look:
 
-    encargos paths                          # where data, database and exports live
-    encargos import PATH|GLOB ...           # e.g. encargos import ~/somewhere/*.pdf
-                                            # quote a glob to let encargos expand it (adds ** support)
-    encargos import-prefs PATH|GLOB ... [--replace]   # older preference files
-    encargos issues -t 202602               # what the importer flagged
-    encargos edit -t 202602 [--flagged]     # fix offerings in vim
-    encargos accept -t 202602 [POS ...]     # accept flagged rows (default: all acceptable)
+    encargos paths                                  # where data, database and exports live
+    encargos import PATH|GLOB ...                   # e.g. encargos import ~/somewhere/*.pdf
+                                                    # quote a glob to let encargos expand it (adds ** support)
+    encargos import-prefs PATH|GLOB ... [--replace] # older preference files
+    encargos issues -t 202602                       # what the importer flagged
+    encargos edit -t 202602 [--flagged]             # fix offerings in vim
+    encargos accept -t 202602 [POS ...]             # accept flagged rows (default: all acceptable)
     encargos new-term 202701 [--from 202602]
     encargos rank -t 202602 -l 12 -n 5 [--distinct]
-    encargos export -t 202602 [-o file.csv]  # chosen combinations to CSV
+    encargos export -t 202602 [-o file.csv]         # chosen combinations to CSV
 
 The editor is vim; set `ENCARGOS_EDITOR` to use something else.
 
@@ -148,22 +154,78 @@ holds and subtracted when it doesn't, as in core.py:
     LOAD            = 12  # weekly hours the interface starts with
     CHOICES         = 8   # how many combinations you mean to choose
 
-Both sections are optional; these are the defaults. Set a bonus to 0 to turn it off.
+Both sections are optional; these are the defaults. Set a bonus to 0 to turn it
+off.
+
+### Rules: your own bonuses and penalties
+
+`[[RULE]]` tables add `points` to a combination when **all** their conditions
+hold (negative points are a penalty), and `otherwise` (default 0) when they
+don't. They show in the details panel next to the bonuses.
+
+    [[RULE]]
+    name   = "late night, early morning"
+    night_then_morning = true   # a night class, then a morning class the next day
+    points = -3
+
+    [[RULE]]
+    name     = "long day"
+    shifts   = ["M", "N"]       # has morning and night classes...
+    same_day = true             # ...on the same day
+    points   = -2
+
+    [[RULE]]
+    name        = "two campuses in a day"
+    campus_hops = 1
+    points      = -2
+
+| Condition                                                                         | Holds when the combination...                                                                                                                                                                      |
+| ---                                                                               | ---                                                                                                                                                                                                |
+| `shifts = ["M", "N"]`                                                             | has classes in every listed shift; add `same_day = true` to need them on one day                                                                                                                   |
+| `night_then_morning = true`                                                       | has a night class and a morning class the next day; `early_until` (default 2) is the last morning slot that counts as early, `late_from` (default 1, any) the first night slot that counts as late |
+| `campus_hops = 1`                                                                 | changes campus within one day at least this many times                                                                                                                                             |
+| `days = 4`                                                                        | teaches on at least this many weekdays                                                                                                                                                             |
+| `classes = 4`                                                                     | has at least this many classes                                                                                                                                                                     |
+| `gap = 1`                                                                         | has at least this many empty slots between classes in one day and shift                                                                                                                            |
+| `same_campus`, `same_discipline`, `contiguous`, `fewest_classes` = `true`/`false` | the [BONUS] checks                                                                                                                                                                                 |
+
+`[BONUS]` is a shortcut: `SAME_CAMPUS = 1` is the same as a rule with
+`same_campus = true`, `points = 1`, `otherwise = -1`. A misspelled condition is
+reported when the file is loaded. New terms (`t` past the last one, `new-term`)
+copy the previous term's rules and groups.
+
+### "What if I had to" sections
+
+Below the best combinations overall, Ranking has one section per group: the
+best combinations with at least one evening class, then with at least one
+class at Aparecida. Classes of the group count even when their score is below
+`MIN_CLASS_SCORE`; every other class still needs it. Same weights and bonuses,
+best first. `n` / `N` jump between sections, and you can choose from any of
+them. To change the groups, add `[[REQUIRE]]` tables (they replace the
+defaults; `REQUIRE = []` at the top of the file turns them off):
+
+    [[REQUIRE]]
+    name   = "Evening"
+    shift  = "N"            # M, T or N
+
+    [[REQUIRE]]
+    name   = "Aparecida"
+    campus = "APARECIDA"    # also course = "...", discipline = "..."; part of the name is enough
 
 ## How the PDF is cleaned
 
 The importer reads the PDF tables cell by cell, keeping campus and shift
-headers. Text is uppercased and accents removed; names are then matched
-ignoring spaces and punctuation against `fixes.toml`, your preference files
-and any well-spaced spelling seen in another PDF. So "CálculoNumérico" in the
-2025 PDFs becomes CALCULO NUMERICO without a fix. What can't be matched is
-flagged (unrecognized name, missing name, odd schedule like EaD, schedule
-shift different from the MANHÃ/TARDE/NOITE header) and stays visible for you
-to fix with `O` or with a line in `fixes.toml`.
+headers. Text is uppercased and accents removed; names are then matched ignoring
+spaces and punctuation against `fixes.toml`, your preference files and any
+well-spaced spelling seen in another PDF. So "CálculoNumérico" in the 2025 PDFs
+becomes CALCULO NUMERICO without a fix. What can't be matched is flagged
+(unrecognized name, missing name, odd schedule like EaD, schedule shift
+different from the MANHÃ/TARDE/NOITE header) and stays visible for you to fix
+with `O` or with a line in `fixes.toml`.
 
-The database keeps the PDF text and your corrections separately, so
-re-importing a PDF or changing `fixes.toml` never loses your corrections.
-Browse it with `sqlite3 ~/.local/share/encargos/encargos.db 'select * from offerings'`.
+The database keeps the PDF text and your corrections separately, so re-importing
+a PDF or changing `fixes.toml` never loses your corrections. Browse it with
+`sqlite3 ~/.local/share/encargos/encargos.db 'select * from offerings'`.
 
 ## Checking what you fix
 

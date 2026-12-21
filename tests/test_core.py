@@ -330,3 +330,78 @@ def test_import_prefs(tmp_path):
     r = import_prefs(old / "copy.toml", prefs, term="202602", replace=True)
     assert r.action == "replaced" and (prefs / "202602.toml.bak").exists()
     assert Prefs.load(prefs / "202602.toml").weight("CAMPUS", "CAMPUS COLEMAR") == 1
+
+
+def test_what_if_groups(data, tmp_path):
+    p, con = data
+    pr = Prefs.load(p.prefs("202602"))
+    assert [g.name for g in pr.groups] == ["Evening", "Aparecida"]
+    r = rank(db.offerings(con, "202602"), pr, 12)
+    groups = dict(r.groups)
+    # their classes all score below 1, so the main ranking never has them
+    assert not any(o.slot.shift == "N" for c in r.combos for o in c.classes)
+    ev, ap = groups["Evening"], groups["Aparecida"]
+    assert ev and all(any(o.slot.shift == "N" for o in c.classes) for c in ev)
+    assert ap and all(any("APARECIDA" in o.campus for o in c.classes) for c in ap)
+    assert all(c.hours == 12 for c in ev + ap)
+    assert [c.score for c in ev] == sorted((c.score for c in ev), reverse=True)
+    # [[REQUIRE]] replaces the defaults; REQUIRE = [] turns them off
+    f = tmp_path / "p.toml"
+    f.write_text(p.prefs("202602").read_text() + '\n[[REQUIRE]]\nname = "Night"\nshift = "N"\n')
+    assert [g.name for g in Prefs.load(f).groups] == ["Night"]
+    f.write_text("REQUIRE = []\n" + p.prefs("202602").read_text())
+    assert Prefs.load(f).groups == []
+
+
+def test_rules(data, tmp_path):
+    from encargos.rules import RuleError
+    p, con = data
+    offs = db.offerings(con, "202602")
+    base = Prefs.load(p.prefs("202602"))
+    before = rank(offs, base, 12)
+    f = tmp_path / "p.toml"
+    text = p.prefs("202602").read_text()
+    f.write_text(text + '''
+[[RULE]]
+name = "late night, early morning"
+night_then_morning = true
+points = -3
+
+[[RULE]]
+name = "morning + evening"
+shifts = ["M", "N"]
+points = -2
+
+[[RULE]]
+name = "two campuses in a day"
+campus_hops = 1
+points = -2
+''')
+    pr = Prefs.load(f)
+    assert [r.name for r in pr.rules] == ["late night, early morning", "morning + evening",
+                                          "two campuses in a day"]
+    after = rank(offs, pr, 12)
+    # the main ranking has no evening class: only campus hops can change a score
+    sig = lambda c: tuple(o.pos for o in c.classes)  # noqa: E731
+    old = {sig(c): c.score for c in before.combos}
+    for c in after.combos:
+        assert c.score == old[sig(c)] + dict(c.bonuses).get("two campuses in a day", 0)
+    for name, cs in after.groups:
+        for c in cs:
+            got = dict(c.bonuses)
+            shifts = {o.slot.shift for o in c.classes}
+            assert ("morning + evening" in got) == ({"M", "N"} <= shifts)
+            nights = {d for o in c.classes if o.slot.shift == "N" for d in o.slot.days}
+            early = {d for o in c.classes if o.slot.shift == "M" and min(o.slot.slots) <= 2
+                     for d in o.slot.days}
+            assert ("late night, early morning" in got) == any(
+                str(int(d) + 1) in early for d in nights)
+    ap = dict(after.groups)["Aparecida"]
+    assert any("two campuses in a day" in dict(c.bonuses) for c in ap)
+    # [BONUS] unchanged; rules can restate it with otherwise
+    f.write_text(text + '[[RULE]]\nname = "x"\nsame_campus = true\npoints = 1\notherwise = -1\n')
+    two = {sig(c): c.score for c in rank(offs, Prefs.load(f), 12).combos}
+    assert two == {sig(c): c.score + dict(c.bonuses)["SAME_CAMPUS"] for c in before.combos}
+    f.write_text(text + '[[RULE]]\nname = "bad"\nmoonphase = 3\npoints = 1\n')
+    with pytest.raises(RuleError):
+        Prefs.load(f)

@@ -31,12 +31,41 @@ DEFAULT_OPTIONS = {"MIN_CLASS_SCORE": 1, "LOAD": 12, "CHOICES": 8}
 
 
 @dataclass
+class Group:
+    """A "what if I had to" group: combinations with at least one matching class.
+
+    A class matches when every field given matches: shift is M/T/N, the others
+    match if their text appears in the class's name (accents and case ignored).
+    """
+    name: str
+    shift: str | None = None
+    campus: str | None = None
+    course: str | None = None
+    discipline: str | None = None
+
+    def matches(self, o) -> bool:
+        if self.shift and (o.slot is None or o.slot.shift != self.shift.upper()):
+            return False
+        for field_, have in (("campus", o.campus), ("course", o.course),
+                             ("discipline", o.discipline)):
+            want = getattr(self, field_)
+            if want and key(want) not in key(have or ""):
+                return False
+        return True
+
+
+DEFAULT_GROUPS = [Group("Evening", shift="N"), Group("Aparecida", campus="APARECIDA")]
+
+
+@dataclass
 class Prefs:
     path: Path | None = None
     tables: dict[str, dict[str, tuple[str, int]]] = field(
         default_factory=lambda: {k: {} for k in KINDS})
     bonus: dict[str, int] = field(default_factory=lambda: dict(DEFAULT_BONUS))
     options: dict[str, int] = field(default_factory=lambda: dict(DEFAULT_OPTIONS))
+    groups: list[Group] = field(default_factory=lambda: list(DEFAULT_GROUPS))
+    rules: list = field(default_factory=list)
 
     @classmethod
     def load(cls, path: Path) -> "Prefs":
@@ -47,6 +76,10 @@ class Prefs:
                 p.tables[kind][_k(kind, name)] = (name, int(w))
         p.bonus.update({k.upper(): int(v) for k, v in data.get("BONUS", {}).items()})
         p.options.update({k.upper(): int(v) for k, v in data.get("OPTIONS", {}).items()})
+        from .rules import Rule
+        p.rules = [Rule.from_toml(d, i) for i, d in enumerate(data.get("RULE", []), 1)]
+        if "REQUIRE" in data:  # [[REQUIRE]] tables replace the default groups; REQUIRE = [] drops them
+            p.groups = [Group(**{k.lower(): v for k, v in g.items()}) for g in data["REQUIRE"]]
         return p
 
     def weight(self, kind: str, name: str) -> int | None:
@@ -79,10 +112,18 @@ def _k(kind: str, name: str) -> str:
 
 
 def render(tables: dict[str, dict[str, int]], new: dict[str, set[str]] | None = None,
-           bonus: dict | None = None, options: dict | None = None) -> str:
-    """Write a preference file in the aligned style of the hand-made ones."""
+           bonus: dict | None = None, options: dict | None = None,
+           arrays: dict[str, list[dict]] | None = None) -> str:
+    """Write a preference file in the aligned style of the hand-made ones.
+
+    arrays holds [[RULE]] and [[REQUIRE]] tables to copy over.
+    """
     new = new or {}
+    arrays = arrays or {}
     out = []
+    for title, items in arrays.items():
+        if not items:  # e.g. REQUIRE = [] turns the default groups off
+            out += [f"{title} = []", ""]
     for kind in KINDS:
         items = tables.get(kind, {})
         out.append(f"[{kind}]")
@@ -100,7 +141,23 @@ def render(tables: dict[str, dict[str, int]], new: dict[str, set[str]] | None = 
             width = max(len(k) for k in d)
             out += [f"{k:<{width}} = {v}" for k, v in d.items()]
             out.append("")
+    for title, items in arrays.items():
+        for d in items:
+            out.append(f"[[{title}]]")
+            width = max(len(k) for k in d)
+            out += [f"{k:<{width}} = {_toml_value(v)}" for k, v in d.items()]
+            out.append("")
     return "\n".join(out)
+
+
+def _toml_value(v) -> str:
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    if isinstance(v, str):
+        return '"' + v.replace("\\", "\\\\").replace('"', '\\"') + '"'
+    if isinstance(v, list):
+        return "[" + ", ".join(_toml_value(x) for x in v) + "]"
+    return str(v)
 
 
 def seed(path_out: Path, base: Path | None, offerings) -> dict[str, list[str]]:
@@ -114,8 +171,10 @@ def seed(path_out: Path, base: Path | None, offerings) -> dict[str, list[str]]:
         raise FileExistsError(path_out)
     tables: dict[str, dict[str, int]] = {k: {} for k in KINDS}
     bonus, options = dict(DEFAULT_BONUS), dict(DEFAULT_OPTIONS)
+    arrays: dict[str, list[dict]] = {}
     if base and base.is_file():
         data = tomllib.loads(base.read_text(encoding="utf-8"))
+        arrays = {t: data[t] for t in ("RULE", "REQUIRE") if t in data}
         for kind in KINDS:
             tables[kind] = {n: int(w) for n, w in data.get(kind, {}).items()}
         bonus.update(data.get("BONUS", {}))
@@ -130,7 +189,7 @@ def seed(path_out: Path, base: Path | None, offerings) -> dict[str, list[str]]:
             tables[kind][n] = 0
     path_out.parent.mkdir(parents=True, exist_ok=True)
     path_out.write_text(render(tables, {k: set(v) for k, v in added.items()},
-                               bonus, options), encoding="utf-8")
+                               bonus, options, arrays), encoding="utf-8")
     return added
 
 

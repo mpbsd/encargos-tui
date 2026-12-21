@@ -55,7 +55,16 @@ def clear(con, term: str) -> None:
         con.execute("DELETE FROM choices WHERE term=?", (term,))
 
 
-def resolve(con, p: Paths, term: str) -> list[tuple[Combo | None, int, str]]:
+def _index(ranking) -> dict[str, Combo]:
+    """signature -> combination; the main ranking wins over the "what if" groups."""
+    out: dict[str, Combo] = {}
+    for c in ranking.all_combos():
+        out.setdefault(signature(c), c)
+    return out
+
+
+def resolve(con, p: Paths, term: str, known: dict | None = None
+            ) -> list[tuple[Combo | None, int, str]]:
     """Chosen combinations, scored with the current preferences, in the order you
     marked them.
 
@@ -67,11 +76,11 @@ def resolve(con, p: Paths, term: str) -> list[tuple[Combo | None, int, str]]:
         return []
     offs = db.offerings(con, term)
     prefs = Prefs.load(p.prefs(term))
-    by_load: dict[int, dict[str, Combo]] = {}
+    by_load = {load: _index(r) for load, r in (known or {}).items()}
     out = []
     for sig, load in picks.items():
         if load not in by_load:
-            by_load[load] = {signature(c): c for c in rank(offs, prefs, load).combos}
+            by_load[load] = _index(rank(offs, prefs, load))
         out.append((by_load[load].get(sig), load, sig))
     return out
 
