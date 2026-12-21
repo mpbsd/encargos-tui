@@ -170,16 +170,19 @@ class Hint(Static):
 class EncargosApp(App):
     TITLE = "Encargos"
     CSS = """
-    /* The only bar: tabs, then the state, then "q Quit  ? Keys" on the right. */
+    /* The only bar: tabs, then "? Keys  q Quit" on the right. The state sits at the
+       bottom of the details panel on the Ranking tab; S also shows it in the bar. */
     #statusbar { dock: bottom; height: 1; background: $panel; }
     .tab-label { width: auto; padding: 0 1; }
     .tab-label:hover, .hint:hover { background: $boost; }
-    #status { width: 1fr; padding: 0 1 0 2; color: $text-muted; }
+    #bar-status { width: 1fr; padding: 0 1 0 2; color: $text-muted; }
     .hint { width: auto; padding: 0 1; }
     ContentSwitcher { height: 1fr; }
     ContentSwitcher > * { height: 1fr; }
     #combos { width: 3fr; }
     #detail { width: 2fr; border-left: solid $primary; padding: 0 1; }
+    #detail-scroll { height: 1fr; }
+    #status { height: auto; border-top: solid $panel-lighten-2; color: $text-muted; }
     #unrated { padding: 1 2; }
     """
     # The footer shows only "?"; ? lists every key.
@@ -189,6 +192,8 @@ class EncargosApp(App):
         Binding("x", "export", "Export CSV", show=False),
         Binding("q", "quit", "Quit", show=False),
         Binding("s", "edit_settings", "Settings: term, weekly hours, distinct (vim)", show=False),
+        Binding("S", "toggle_state", "Show / hide the state line in the bar on every tab",
+                show=False),
         Binding("l", "tab(1)", "Next tab (wraps around)", show=False),
         Binding("h", "tab(-1)", "Previous tab (wraps around)", show=False),
         Binding("1", "goto_tab(0)", "Ranking tab", show=False),
@@ -224,6 +229,7 @@ class EncargosApp(App):
         saved_load = db.get_setting(self.con, "load")
         self.load_hours = load or (int(saved_load) if saved_load and not term else None)
         self.distinct = db.get_setting(self.con, "distinct", "1") == "1"
+        self.state_in_bar = db.get_setting(self.con, "state_in_bar", "0") == "1"
         self._msgs: list[str] = []
         self.combos: list[Combo] = []
         self.shown: list[Combo] = []
@@ -239,8 +245,10 @@ class EncargosApp(App):
         with ContentSwitcher(initial="tab-rank"):
             with Horizontal(id="tab-rank"):
                 yield VimTable(id="combos", cursor_type="row", zebra_stripes=True)
-                with VerticalScroll(id="detail"):
-                    yield Static("", id="detail-body")
+                with Vertical(id="detail"):
+                    with VerticalScroll(id="detail-scroll"):
+                        yield Static("", id="detail-body")
+                    yield Static("", id="status")
             yield VimTable(id="chosen", cursor_type="row", zebra_stripes=True)
             yield VimTable(id="offers", cursor_type="row", zebra_stripes=True)
             with VerticalScroll(id="unrated-scroll"):
@@ -248,9 +256,9 @@ class EncargosApp(App):
         with Horizontal(id="statusbar"):
             for i, name in enumerate(TAB_NAMES):
                 yield TabLabel(i, name, classes="tab-label")
-            yield Static("", id="status")
-            yield Hint("q", "Quit", "quit", classes="hint")
+            yield Static("", id="bar-status")
             yield Hint("?", "Keys", "toggle_keys", id="keys-hint", classes="hint")
+            yield Hint("q", "Quit", "quit", classes="hint")
 
     def on_mount(self) -> None:
         wanted = theme()
@@ -325,14 +333,30 @@ class EncargosApp(App):
         db.set_setting(self.con, "distinct", "1" if self.distinct else "0")
 
     def _update_status(self) -> None:
-        """Everything the old top bar showed now fits in the header's one line."""
+        """The state: a small table at the bottom of the Ranking details panel, and,
+        after S, one line in the bar on the other tabs too."""
         n = len(choices.chosen(self.con, self.term))
-        parts = [f"{self.term[:4]}-{int(self.term[4:])}", f"{self.load_hours}h/week",
-                 "distinct" if self.distinct else "all combinations",
-                 f"chosen {n}/{self.target}"]
-        if getattr(self, "flagged", 0):
-            parts.append(f"{self.flagged} flagged")
-        self.query_one("#status", Static).update(" · ".join(parts))
+        flagged = getattr(self, "flagged", 0)
+        term = f"{self.term[:4]}-{int(self.term[4:])}"
+        view = "distinct" if self.distinct else "all combinations"
+        rows = [("Term", term), ("Weekly hours", str(self.load_hours)), ("Showing", view),
+                ("Chosen", f"{n} of {self.target}")]
+        if flagged:
+            rows.append(("Flagged", Text(str(flagged), style="yellow")))
+        tab = Table(box=None, show_header=False, pad_edge=False)
+        tab.add_column(style="dim")
+        tab.add_column()
+        for k, v in rows:
+            tab.add_row(k, v)
+        self.query_one("#status", Static).update(tab)
+        line = ""
+        if self.state_in_bar and self.query_one(ContentSwitcher).current != PANE["tab-rank"]:
+            parts = [term, f"{self.load_hours}h/week", view, f"chosen {n}/{self.target}"]
+            if flagged:
+                parts.append(f"{flagged} flagged")
+            line = " · ".join(parts)
+        self.query_one("#bar-status", Static).update(line)
+
 
     def _fill_chosen(self) -> None:
         t = self.query_one("#chosen", DataTable)
@@ -657,9 +681,15 @@ class EncargosApp(App):
         target = {"tab-rank": "#combos", "tab-chosen": "#chosen",
                   "tab-offers": "#offers", "tab-unrated": "#unrated-scroll"}[TABS[i]]
         self.query_one(target).focus()
+        self._update_status()
+
+    def action_toggle_state(self) -> None:
+        self.state_in_bar = not self.state_in_bar
+        db.set_setting(self.con, "state_in_bar", "1" if self.state_in_bar else "0")
+        self._update_status()
 
     def action_detail(self, step: int) -> None:
-        self.query_one("#detail", VerticalScroll).scroll_relative(y=3 * step, animate=False)
+        self.query_one("#detail-scroll", VerticalScroll).scroll_relative(y=3 * step, animate=False)
 
     def action_term(self, step: int) -> None:
         ts = self._known_terms()

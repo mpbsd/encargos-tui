@@ -1,7 +1,7 @@
 # encargos
 
-Pick next term's teaching load from the "Disciplinas de Externas" PDF, ranked by
-the weights in your preference file. The highest score is on top.
+Pick next term's teaching load from the "Disciplinas de Externas" PDF, ranked
+by the weights in your preference file. The highest score is on top.
 
 ## Install
 
@@ -13,9 +13,9 @@ From a checkout: `pip install -e ".[dev]"`.
 
 ## Where things live
 
-Everything can be moved with an environment variable. `encargos paths` shows the
-current values. To try themes, press `ctrl+p` and pick **Theme**, then put the
-one you like in `ENCARGOS_THEME` (e.g. in `~/.bashrc`).
+Everything can be moved with an environment variable. `encargos paths` shows
+the current values. To try themes, press `ctrl+p` and pick **Theme**, then put
+the one you like in `ENCARGOS_THEME` (e.g. in `~/.bashrc`).
 
 | variable          | what                                                                    | default                                                                        |
 | ----------        | ------                                                                  | ---------                                                                      |
@@ -29,9 +29,9 @@ one you like in `ENCARGOS_THEME` (e.g. in `~/.bashrc`).
 | `ENCARGOS_THEME`  | interface theme, e.g. `gruvbox`, `nord`, `tokyo-night`, `textual-light` | `textual-dark`                                                                 |
 
 `--data DIR` on the command line takes the place of `ENCARGOS_HOME`.
-`fixes.toml` is created from the app's built-in list the first time. Imported
-PDFs can come from anywhere (a path, a folder or a glob); a copy is kept in the
-PDF folder so they can be re-read later.
+`fixes.toml` is created from the app's built-in list the first time.
+Imported PDFs can come from anywhere (a path, a folder or a glob); a copy is
+kept in the PDF folder so they can be re-read later.
 
 ## Use
 
@@ -39,10 +39,12 @@ PDF folder so they can be re-read later.
 
 The screen is all data, with one bar at the bottom: the four tabs (`1 Ranking`
 `2 Chosen` `3 Offerings` `4 Unrated`; the open one has an accent number and a
-bold label, the others are dimmed), then the term, weekly hours, distinct-only,
-how many combinations you chose and how many offerings are flagged, and `q Quit`
-`? Keys` on the right. Everything in the bar can also be clicked. Press `?` for
-every key, `?` again to hide the list.
+bold label, the others are dimmed) and `? Keys` `q Quit` on the right. Everything
+in the bar can be clicked. The state (term, weekly hours, distinct-only, how many
+combinations you chose and how many offerings are flagged) sits at the bottom of
+the details panel on the Ranking tab. Press `S` to also show it as one line in
+the bar on the other tabs; `S` again hides it (the choice is remembered). Press
+`?` for every key, `?` again to hide the list.
 
 Term, weekly hours and distinct-only are changed in vim: press `s`, edit
 
@@ -81,12 +83,12 @@ line on top. The app remembers these settings between runs.
 ## Bringing in older preference files
 
 `I` in the interface, or `encargos import-prefs`, takes files named like
-`202501.toml` (the term comes from the name; use `-t 202501` on the command
-line for a file named otherwise). A term without preferences gets a copy of
-the file as it is. If the term already has one, names it lacks are added and
-your current weights are kept; the report says how many differ. On the command
-line, `--replace` overwrites instead, keeping the old file as `.toml.bak`.
-Files that aren't preference files are skipped with the reason.
+`202501.toml` (the term comes from the name; use `-t 202501` on the command line
+for a file named otherwise). A term without preferences gets a copy of the file
+as it is. If the term already has one, names it lacks are added and your current
+weights are kept; the report says how many differ. On the command line,
+`--replace` overwrites instead, keeping the old file as `.toml.bak`. Files that
+aren't preference files are skipped with the reason.
 
 ## Choosing and exporting
 
@@ -96,17 +98,18 @@ under `[OPTIONS]` in the term's preference file (choosing more than the target
 is always allowed). The **Chosen** tab lists your choices, best score first;
 `space` there removes one.
 
-`x` writes `choices-YYYYSS.csv` to your downloads folder (or `$ENCARGOS_EXPORT`), one line per class:
+`x` writes `choices-YYYYSS.csv` to your downloads folder (or `$ENCARGOS_EXPORT`),
+ one line per class:
 
     choice,score,weekly_hours,campus,discipline,course,schedule,days,shift,slots,hours,class_score
 
-Choices are kept in the database, so they survive restarts. Scores in the
-export use your current preferences.
+Choices are kept in the database, so they survive restarts. Scores in the export
+use your current preferences.
 
 Tabs:
 
 - **Ranking**: combinations, with the score breakdown of the selected one on the right,
-- **Chosen**: your choosings
+- **Chosen**: your actual choices,
 - **Offerings**: every class with its score and flags,
 - **Unrated**: names in the PDF your preference file doesn't mention yet; they count 0.
 
@@ -139,10 +142,10 @@ Combination score = sum of class scores + bonuses. Each bonus is added when it
 holds and subtracted when it doesn't, as in core.py:
 
     [BONUS]
-    SAME_CAMPUS     = 1   # all classes on one campus
-    SAME_DISCIPLINE = 1   # all classes the same discipline
-    CONTIGUOUS      = 1   # same days and shift, slots back to back (24M23 + 24M45)
-    FEWEST_CLASSES  = 1   # uses the fewest classes any combination needs
+    SAME_CAMPUS     = 1  # all classes on one campus
+    SAME_DISCIPLINE = 1  # all classes the same discipline
+    CONTIGUOUS      = 1  # same days and shift, slots back to back (24M23 + 24M45)
+    FEWEST_CLASSES  = 1  # uses the fewest classes any combination needs
 
     [OPTIONS]
     MIN_CLASS_SCORE = 1
@@ -155,13 +158,13 @@ off.
 ## How the PDF is cleaned
 
 The importer reads the PDF tables cell by cell, keeping campus and shift
-headers. Text is uppercased and accents removed; names are then matched
-ignoring spaces and punctuation against `fixes.toml`, your preference files
-and any well-spaced spelling seen in another PDF. So "CálculoNumérico" in the
-2025 PDFs becomes CALCULO NUMERICO without a fix. What can't be matched is
-flagged (unrecognized name, missing name, odd schedule like EaD, schedule
-shift different from the MANHÃ/TARDE/NOITE header) and stays visible for you
-to fix with `O` or with a line in `fixes.toml`.
+headers. Text is uppercased and accents removed; names are then matched ignoring
+spaces and punctuation against `fixes.toml`, your preference files and any
+well-spaced spelling seen in another PDF. So "CálculoNumérico" in the 2025 PDFs
+becomes CALCULO NUMERICO without a fix. What can't be matched is flagged
+(unrecognized name, missing name, odd schedule like EaD, schedule shift
+different from the MANHÃ/TARDE/NOITE header) and stays visible for you to fix
+with `O` or with a line in `fixes.toml`.
 
 The database keeps the PDF text and your corrections separately, so re-importing
 a PDF or changing `fixes.toml` never loses your corrections. Browse it with
