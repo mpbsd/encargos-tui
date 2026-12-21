@@ -10,8 +10,8 @@ from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import ModalScreen
 from textual.suggester import Suggester
-from textual.widgets import (DataTable, Footer, Header, Input, Label, Static,
-                             TabbedContent, TabPane)
+from textual.widgets import (DataTable, Input, Label, Static,
+                             ContentSwitcher)
 
 from . import choices, db, editing, pdfimport, schedule
 from .config import Paths, current_term, next_term, theme, valid_term
@@ -129,28 +129,72 @@ class ImportScreen(ModalScreen[str | None]):
 
 
 TABS = ["tab-rank", "tab-chosen", "tab-offers", "tab-unrated"]
+PANE = {"tab-rank": "tab-rank", "tab-chosen": "chosen", "tab-offers": "offers",
+        "tab-unrated": "unrated-scroll"}  # tab -> id of the widget the switcher shows
+TAB_NAMES = ["Ranking", "Chosen", "Offerings", "Unrated"]
+
+
+class TabLabel(Static):
+    """'1 Ranking' in the bar: the open tab has an accent number and a bold label,
+    the others are dimmed. Clicking one opens it."""
+
+    def __init__(self, index: int, name: str, **kw):
+        super().__init__("", **kw)
+        self.index, self.label = index, name
+
+    def on_mount(self) -> None:
+        self.refresh_label(0)
+
+    def refresh_label(self, active: int) -> None:
+        n = self.index + 1
+        if self.index == active:
+            self.update(f"[b $accent]{n}[/] [b]{self.label}[/]")
+        else:
+            self.update(f"[dim]{n} {self.label}[/]")
+
+    def on_click(self) -> None:
+        self.app.action_goto_tab(self.index)
+
+
+class Hint(Static):
+    """'q Quit' / '? Keys' in the bar; clicking one is the same as the key."""
+
+    def __init__(self, key: str, label: str, action: str, **kw):
+        super().__init__(f"[b $accent]{key}[/] {label}", **kw)
+        self.action_name = action
+
+    def on_click(self) -> None:
+        getattr(self.app, f"action_{self.action_name}")()
 
 
 class EncargosApp(App):
     TITLE = "Encargos"
     CSS = """
-    Footer FooterKey { dock: right; }   /* the lone "? Keys" sits bottom right */
-    TabbedContent { height: 1fr; }
-    TabPane { height: 1fr; padding: 0; }
-    TabPane > Horizontal { height: 1fr; }
+    /* The only bar: tabs, then the state, then "q Quit  ? Keys" on the right. */
+    #statusbar { dock: bottom; height: 1; background: $panel; }
+    .tab-label { width: auto; padding: 0 1; }
+    .tab-label:hover, .hint:hover { background: $boost; }
+    #status { width: 1fr; padding: 0 1 0 2; color: $text-muted; }
+    .hint { width: auto; padding: 0 1; }
+    ContentSwitcher { height: 1fr; }
+    ContentSwitcher > * { height: 1fr; }
     #combos { width: 3fr; }
     #detail { width: 2fr; border-left: solid $primary; padding: 0 1; }
     #unrated { padding: 1 2; }
     """
     # The footer shows only "?"; ? lists every key.
     BINDINGS = [
-        Binding("question_mark", "toggle_keys", "Keys"),
+        Binding("question_mark", "toggle_keys", "Show / hide all keys", show=False),
         Binding("space,m", "choose", "Choose", show=False),
         Binding("x", "export", "Export CSV", show=False),
         Binding("q", "quit", "Quit", show=False),
         Binding("s", "edit_settings", "Settings: term, weekly hours, distinct (vim)", show=False),
-        Binding("l", "tab(1)", "Next tab", show=False),
-        Binding("h", "tab(-1)", "Previous tab", show=False),
+        Binding("l", "tab(1)", "Next tab (wraps around)", show=False),
+        Binding("h", "tab(-1)", "Previous tab (wraps around)", show=False),
+        Binding("1", "goto_tab(0)", "Ranking tab", show=False),
+        Binding("2", "goto_tab(1)", "Chosen tab", show=False),
+        Binding("3", "goto_tab(2)", "Offerings tab", show=False),
+        Binding("4", "goto_tab(3)", "Unrated tab", show=False),
         Binding("J", "detail(1)", "Scroll details down", show=False),
         Binding("K", "detail(-1)", "Scroll details up", show=False),
         Binding("w", "edit_weights", "Weights of what's highlighted (vim)", show=False),
@@ -185,23 +229,28 @@ class EncargosApp(App):
         self.shown: list[Combo] = []
         self.prefs: Prefs | None = None
 
+    @property
+    def active_tab(self) -> str:
+        current = self.query_one(ContentSwitcher).current
+        return next(t for t, pane in PANE.items() if pane == current)
+
     # ---------- layout ----------
     def compose(self) -> ComposeResult:
-        yield Header()
-        with TabbedContent(initial="tab-rank"):
-            with TabPane("Ranking", id="tab-rank"):
-                with Horizontal():
-                    yield VimTable(id="combos", cursor_type="row", zebra_stripes=True)
-                    with VerticalScroll(id="detail"):
-                        yield Static("", id="detail-body")
-            with TabPane("Chosen", id="tab-chosen"):
-                yield VimTable(id="chosen", cursor_type="row", zebra_stripes=True)
-            with TabPane("Offerings", id="tab-offers"):
-                yield VimTable(id="offers", cursor_type="row", zebra_stripes=True)
-            with TabPane("Unrated", id="tab-unrated"):
-                with VerticalScroll():
-                    yield Static("", id="unrated")
-        yield Footer(show_command_palette=False)
+        with ContentSwitcher(initial="tab-rank"):
+            with Horizontal(id="tab-rank"):
+                yield VimTable(id="combos", cursor_type="row", zebra_stripes=True)
+                with VerticalScroll(id="detail"):
+                    yield Static("", id="detail-body")
+            yield VimTable(id="chosen", cursor_type="row", zebra_stripes=True)
+            yield VimTable(id="offers", cursor_type="row", zebra_stripes=True)
+            with VerticalScroll(id="unrated-scroll"):
+                yield Static("", id="unrated")
+        with Horizontal(id="statusbar"):
+            for i, name in enumerate(TAB_NAMES):
+                yield TabLabel(i, name, classes="tab-label")
+            yield Static("", id="status")
+            yield Hint("q", "Quit", "quit", classes="hint")
+            yield Hint("?", "Keys", "toggle_keys", id="keys-hint", classes="hint")
 
     def on_mount(self) -> None:
         wanted = theme()
@@ -283,7 +332,7 @@ class EncargosApp(App):
                  f"chosen {n}/{self.target}"]
         if getattr(self, "flagged", 0):
             parts.append(f"{self.flagged} flagged")
-        self.sub_title = " · ".join(parts)
+        self.query_one("#status", Static).update(" · ".join(parts))
 
     def _fill_chosen(self) -> None:
         t = self.query_one("#chosen", DataTable)
@@ -419,7 +468,7 @@ class EncargosApp(App):
         def of(o):
             return [("CAMPUS", o.campus), ("CURSO", o.course),
                     ("DISCIPLINA", o.discipline), ("HORARIO", o.schedule)]
-        tab = self.query_one(TabbedContent).active
+        tab = self.active_tab
         if tab in ("tab-rank", "tab-chosen"):
             c, _ = self._combo_under_cursor()
             if c is None:
@@ -517,8 +566,7 @@ class EncargosApp(App):
 
     def action_accept(self) -> None:
         """Accept the highlighted flagged row in the Offerings tab as it is."""
-        tabs = self.query_one(TabbedContent)
-        if tabs.active != "tab-offers":
+        if self.active_tab != "tab-offers":
             self.notify("Go to the Offerings tab and highlight a flagged row first.")
             return
         t = self.query_one("#offers", DataTable)
@@ -539,12 +587,11 @@ class EncargosApp(App):
         t.move_cursor(row=min(row + 1, t.row_count - 1))
 
     def _combo_under_cursor(self):
-        tabs = self.query_one(TabbedContent)
-        if tabs.active == "tab-rank":
+        if self.active_tab == "tab-rank":
             t = self.query_one("#combos", DataTable)
             if t.row_count and 0 <= t.cursor_row < len(self.shown):
                 return self.shown[t.cursor_row], self.load_hours
-        elif tabs.active == "tab-chosen":
+        elif self.active_tab == "tab-chosen":
             t = self.query_one("#chosen", DataTable)
             if t.row_count and 0 <= t.cursor_row < len(self.chosen_items):
                 c, load, sig = self.chosen_items[t.cursor_row]
@@ -566,8 +613,7 @@ class EncargosApp(App):
             return
         now = choices.toggle(self.con, self.term, load, c)
         n = len(choices.chosen(self.con, self.term))
-        tabs = self.query_one(TabbedContent)
-        if tabs.active == "tab-rank":
+        if self.active_tab == "tab-rank":
             t = self.query_one("#combos", DataTable)
             row = t.cursor_row
             t.update_cell_at((row, 1), Text("✓", style="bold green") if now else "", update_width=True)
@@ -600,12 +646,17 @@ class EncargosApp(App):
         self.notify(msg, timeout=8)
 
     def action_tab(self, step: int) -> None:
-        tabs = self.query_one(TabbedContent)
-        i = (TABS.index(tabs.active) + step) % len(TABS)
-        tabs.active = TABS[i]
-        target = {"tab-rank": "#combos", "tab-chosen": "#chosen", "tab-offers": "#offers"}.get(TABS[i])
-        if target:
-            self.query_one(target).focus()
+        """h / l: previous / next tab, wrapping from Unrated to Ranking and back."""
+        i = (TABS.index(self.active_tab) + step) % len(TABS)
+        self.action_goto_tab(i)
+
+    def action_goto_tab(self, i: int) -> None:
+        self.query_one(ContentSwitcher).current = PANE[TABS[i]]
+        for lbl in self.query(TabLabel):
+            lbl.refresh_label(i)
+        target = {"tab-rank": "#combos", "tab-chosen": "#chosen",
+                  "tab-offers": "#offers", "tab-unrated": "#unrated-scroll"}[TABS[i]]
+        self.query_one(target).focus()
 
     def action_detail(self, step: int) -> None:
         self.query_one("#detail", VerticalScroll).scroll_relative(y=3 * step, animate=False)
